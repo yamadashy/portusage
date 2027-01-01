@@ -1,0 +1,339 @@
+// One record for each port, whatever the number of addresses and processes behind it.
+// Another fact about a port gets a field here. All that this file knows comes from its
+// inputs and from the files of git.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, option, some),
+  text.(str, string),
+)
+let env.std.(cmp.(by, then, words), list, list.(cons, list, nil), text)
+let env.(
+  ask.(four, loopback, six),
+  command.(agent, no_server, nobody, process),
+  git, label
+)
+let env.lsof.(family, link, socket, v4, v6)
+
+let {pub} port := (
+  number  : u32,
+  pid     : u32,
+  parent  : u32,
+  others  : list u32,
+  what    : string,
+  name    : string,
+  script  : string,
+  file    : string,
+  called  : string,
+  project : string,
+  branch  : string,
+  network : bool,
+  age     : u32,
+  started : string,
+  users   : string,
+  callers : list u32,
+  places  : string,
+  way     : u32,
+  agent   : agent,
+)
+
+// The addresses and the processes of a port, before anything else is known.
+let bundle := (
+  number : u32,
+  places : list socket,
+  pids   : list u32,
+)
+
+// The records in the order of the ports.
+let {pub} known :
+  list socket -> ref (list link) -> ref (list process) ->
+    list port / alloc, diverge, fail oom, fs.read, state :=
+  | sockets links processes ->
+    sockets
+      |> list.sort by_port
+      |> list.fold gathered nil
+      |> list.reverse
+      |> list.map (described links processes)
+
+let by_port :=
+  words
+    |> by (| (s : ref socket) -> s.port)
+    |> then (words |> by (| (s : ref socket) -> s.pid))
+
+let gathered : list bundle -> socket -> list bundle / alloc, fail oom :=
+  | (cons (b, rest)) s when b.number = s.port -> (
+    let pids := match list.any (is s.pid) (ref b.pids) with
+      | true  -> b.pids
+      | false -> cons (s.pid, b.pids);
+    cons (bundle (number := b.number, places := cons (s, b.places), pids := pids), rest)
+  )
+  | rest s -> (
+    let (number, pid) := (s.port, s.pid);
+    cons (
+      bundle (number := number, places := cons (s, nil), pids := cons (pid, nil)),
+      rest
+    )
+  )
+
+let is : u32 -> ref u32 -> bool :=
+  | wanted n when wanted = n -> true
+  | _ _ -> false
+
+let described :
+  ref (list link) -> ref (list process) -> bundle ->
+    port / alloc, diverge, fail oom, fs.read, state :=
+  | links processes b -> (
+    let first   := oldest processes (ref b.pids);
+    let users   := users_of links processes (ref b.pids) b.number;
+    let callers := callers_of links processes (ref b.pids) b.number;
+    let places  := list.look place_after "" (ref b.places);
+    let way     := way_to (ref b.places);
+    let wide    := list.any beyond (ref b.places);
+    match find first processes with
+      | none   ->
+        port (
+          number  := b.number,
+          pid     := first,
+          parent  := 0,
+          others  := b.pids,
+          what    := "unknown",
+          name    := "unknown",
+          script  := "",
+          file    := "",
+          called  := "",
+          project := "",
+          branch  := "",
+          network := wide,
+          age     := 0,
+          started := "",
+          users   := users,
+          callers := callers,
+          places  := places,
+          way     := way,
+          agent   := no_server,
+        )
+      | some p -> (
+        let (project, branch) := git.of (string.view p.folder);
+        let what  := whats full  processes "${p.what}" (ref b.pids);
+        let name  := whats short processes "${p.name}" (ref b.pids);
+        let apart := ¬(p.runtime ∨ 0 < text.byte_len (string.view project));
+        let agent := match apart with
+          | true  -> no_server
+          | false -> agent_above 30 p.parent processes;
+        port (
+          number  := b.number,
+          pid     := first,
+          parent  := p.parent,
+          others  := b.pids,
+          what    := what,
+          name    := name,
+          script  := "${p.script}",
+          file    := "${p.file}",
+          called  := "${p.called}",
+          project := label.clean (string.view project),
+          branch  := label.clean (string.view branch),
+          network := wide,
+          age     := p.age,
+          started := "${p.started}",
+          users   := users,
+          callers := callers,
+          places  := places,
+          way     := way,
+          agent   := agent,
+        )
+      )
+  )
+
+// Whether a port belongs to a program with neither a project nor a runtime.
+let {pub} is_apart : ref port -> bool :=
+  | p -> match p.agent with
+    | no_server -> true
+    | _         -> false
+
+// The nearest agent among the parents of a process. The number ends a circle, which one
+// snapshot cannot have.
+let agent_above : u32 -> u32 -> ref (list process) -> agent :=
+  | 0 _ _ -> nobody
+  | left pid processes -> match find pid processes with
+    | none   -> nobody
+    | some p -> match p.agent with
+      | nobody -> agent_above (left - 1) p.parent processes
+      | found  -> found
+
+let {pub} find : u32 -> ref {r} (list process) -> option (ref {r} process) :=
+  | _ nil -> none
+  | pid (cons (p, _)) when p.pid = pid -> some p
+  | pid (cons (_, rest))               -> find pid rest
+
+// Several processes can share a port, as a server and its workers. The oldest one
+// has opened it.
+let oldest : ref (list process) -> ref (list u32) -> u32 :=
+  | processes pids -> match list.look (older processes) (0, 0) pids with
+    | (_, pid) -> pid
+
+let older : ref (list process) -> (u32, u32) -> ref u32 -> (u32, u32) :=
+  | processes (age, pid) next -> match find (u32 next) processes with
+    | some p when age < p.age ∨ (pid = 0)     -> (p.age, p.pid)
+    | some p when (age = p.age) ∧ p.pid < pid -> (p.age, p.pid)
+    | _ when pid = 0 -> (0, u32 next)
+    | _              -> (age, pid)
+
+// Two programs can have one port at different addresses. Then both are named.
+let whats :
+  length -> ref (list process) -> string -> ref (list u32) ->
+    string / alloc, diverge, fail oom :=
+  | _ _ named nil -> named
+  | how processes named (cons (pid, rest)) -> match find pid processes with
+    | none   -> whats how processes named rest
+    | some p -> whats how processes (with_name (name_as how p) named) rest
+
+let length := (
+  | full
+  | short
+)
+
+let name_as : length -> ref process -> str :=
+  | full p  -> string.view p.what
+  | short p -> string.view p.name
+
+// A name joins those before it, each once.
+let {pub} with_name : str -> string -> string / alloc, diverge, fail oom :=
+  | name ""     -> "${name}"
+  | name so_far -> match listed name (string.view so_far) with
+    | true  -> so_far
+    | false -> "${so_far}, ${name}"
+
+let listed : str -> str -> bool / diverge :=
+  | name names -> match text.cut ", " names with
+    | none -> text.equal name names
+    | some (first, _) when text.equal name first -> true
+    | some (_, rest) -> listed name rest
+
+// The programs at the other ends of the connections of a port. Any program that calls
+// another device can get the same number for its own end, so the owner counts too.
+let users_of :
+  ref (list link) -> ref (list process) -> ref (list u32) -> u32 ->
+    string / alloc, diverge, fail oom :=
+  | links processes pids number -> list.look (used links processes pids number) "" links
+
+let used :
+  ref (list link) -> ref (list process) -> ref (list u32) -> u32 -> string ->
+    ref link -> string / alloc, diverge, fail oom :=
+  | links processes pids number so_far l when l.port = number -> (
+    match serves processes pids l.pid with
+      | false -> so_far
+      | true  -> (
+        let user := user_of processes (string.view l.near) (string.view l.far) links;
+        with_name (string.view user) so_far
+      )
+  )
+  | _ _ _ _ so_far _ -> so_far
+
+// Whether a process listens itself or was started by one that does.
+let serves : ref (list process) -> ref (list u32) -> u32 -> bool :=
+  | processes pids pid -> match list.any (is pid) pids with
+    | true  -> true
+    | false -> match find pid processes with
+      | none   -> false
+      | some p -> list.any (is p.parent) pids
+
+// The same programs as the numbers of their processes, each once. One of another user or
+// of another device has none here.
+let callers_of :
+  ref (list link) -> ref (list process) -> ref (list u32) -> u32 ->
+    list u32 / alloc, fail oom :=
+  | links processes pids number ->
+    list.reverse (list.look (calling links processes pids number) nil links)
+
+let calling :
+  ref (list link) -> ref (list process) -> ref (list u32) -> u32 -> list u32 ->
+    ref link -> list u32 / alloc, fail oom :=
+  | links processes pids number so_far l when l.port = number -> (
+    match serves processes pids l.pid with
+      | false -> so_far
+      | true  -> match caller_of (string.view l.near) (string.view l.far) links with
+        | none     -> so_far
+        | some pid -> match list.any (is pid) (ref so_far) with
+          | true  -> so_far
+          | false -> cons (pid, so_far)
+  )
+  | _ _ _ _ so_far _ -> so_far
+
+let caller_of : str -> str -> ref (list link) -> option u32 :=
+  | _ _ nil -> none
+  | near far (cons (l, rest)) -> (
+    match text.equal (string.view l.near) far ∧ text.equal (string.view l.far) near with
+      | true  -> some l.pid
+      | false -> caller_of near far rest
+  )
+
+// The process that has the same connection the other way round. Without one the other
+// end is a program of another user, or another device.
+let user_of :
+  ref (list process) -> str -> str -> ref (list link) -> string / alloc, fail oom :=
+  | _ near far nil -> stranger near far
+  | processes near far (cons (l, rest)) -> (
+    match text.equal (string.view l.near) far ∧ text.equal (string.view l.far) near with
+      | false -> user_of processes near far rest
+      | true  -> match find l.pid processes with
+        | some p -> "${p.what}"
+        | none   -> "unknown"
+  )
+
+let stranger : str -> str -> string :=
+  | near far -> match same_host near far ∨ loops (host_of far) with
+    | true  -> "unknown"
+    | false -> "other device"
+
+let same_host : str -> str -> bool :=
+  | near far -> text.equal (host_of near) (host_of far)
+
+let host_of : str -> str :=
+  | place -> match text.cut_last ":" place with
+    | some (host, _) -> host
+    | none           -> place
+
+// Whether an address belongs to this computer alone.
+let loops : str -> bool :=
+  | "[::1]" -> true
+  | host    -> text.starts "127." host
+
+let beyond : ref socket -> bool :=
+  | s -> ¬(loops (string.view s.host))
+
+// The addresses, each once. * alone stands for both families.
+let place_after : string -> ref socket -> string / alloc, diverge, fail oom :=
+  | so_far s -> (
+    let place := "${s.host}:${s.port}";
+    with_name (string.view place) so_far
+  )
+
+// 4 or 6 for the address of this computer at which the port can be asked, 4 first, or 0
+// if it listens only at one of another kind.
+let way_to : ref (list socket) -> u32 :=
+  | places ->
+    match (list.any reached_by_four places, list.any reached_by_six places) with
+      | (true, _) -> 4
+      | (_, true) -> 6
+      | _         -> 0
+
+let {pub} way : ref port -> option loopback :=
+  | p -> match p.way with
+    | 4 -> some four
+    | 6 -> some six
+    | _ -> none
+
+let reached_by_four : ref socket -> bool :=
+  | s -> match (s.family, string.view s.host) with
+    | (v4, "*")         -> true
+    | (v4, "127.0.0.1") -> true
+    | _                 -> false
+
+let reached_by_six : ref socket -> bool :=
+  | s -> match (s.family, string.view s.host) with
+    | (v6, "*")     -> true
+    | (v6, "[::1]") -> true
+    | _             -> false

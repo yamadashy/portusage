@@ -1,0 +1,131 @@
+// Reads what lsof prints with -F: one fact on each line behind a letter. p starts a
+// process, f one of its files, n is the name of that and T the state of a connection.
+// Nothing here has an effect on anything.
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(list, list.(cons, list, nil), num.u32, text)
+
+// An address on which a process listens. host is as in *, 127.0.0.1 or [::1].
+let {pub} socket := (
+  port   : u32,
+  pid    : u32,
+  family : family,
+  host   : string,
+)
+
+let {pub} family := (
+  | v4
+  | v6
+)
+
+// One end of an open connection, with its own address and that of the other end.
+let {pub} link := (
+  pid  : u32,
+  port : u32,
+  near : string,
+  far  : string,
+)
+
+let {pub} process := (
+  pid    : u32,
+  name   : string,
+  folder : string,
+)
+
+// The file to which the next lines belong.
+let file := (
+  | folder_file
+  | net   family
+  | named (family, string)
+  | other
+)
+
+// The sockets, the connections and the processes.
+let {pub} read : str -> (list socket, list link, list process) / alloc, fail oom :=
+  | output -> match text.lines step (other, nil, nil, nil) output with
+    | (_, sockets, links, processes) -> (sockets, links, processes)
+
+let step :
+  (file, list socket, list link, list process) -> str ->
+    (file, list socket, list link, list process) / alloc, fail oom :=
+  | (file, sockets, links, processes) line -> (
+    let n := text.byte_len line;
+    match (str.slice 0 1 line, str.slice 1 n line) with
+      | (ok letter, ok value) -> fact letter value file sockets links processes
+      | _                     -> (file, sockets, links, processes)
+  )
+
+let fact :
+  str -> str -> file -> list socket -> list link -> list process ->
+    (file, list socket, list link, list process) / alloc, fail oom :=
+  | "p" digits _ sockets links processes -> (
+    let new := process (pid := number digits, name := "", folder := "");
+    (other, sockets, links, cons (new, processes))
+  )
+  | "f" "cwd" _ sockets links processes  -> (folder_file, sockets, links, processes)
+  | "f" _ _ sockets links processes      -> (other, sockets, links, processes)
+  | "t" "IPv4" _ sockets links processes -> (net v4, sockets, links, processes)
+  | "t" "IPv6" _ sockets links processes -> (net v6, sockets, links, processes)
+  | "c" name file sockets links (cons (p, rest)) -> (
+    let known := process (pid := p.pid, name := "${name}", folder := p.folder);
+    (file, sockets, links, cons (known, rest))
+  )
+  | "n" path folder_file sockets links (cons (p, rest)) -> (
+    let placed := process (pid := p.pid, name := p.name, folder := "${path}");
+    (other, sockets, links, cons (placed, rest))
+  )
+  | "n" place (net family) sockets links processes -> (
+    named (family, "${place}"),
+    sockets,
+    links,
+    processes
+  )
+  | "T" "ST=LISTEN" (named (family, place)) sockets links (cons (p, rest)) -> (
+    let more := listening family p.pid (string.view place) sockets;
+    (other, more, links, cons (p, rest))
+  )
+  | "T" "ST=ESTABLISHED" (named (_, place)) sockets links (cons (p, rest)) -> (
+    let more := connected p.pid (string.view place) links;
+    (other, sockets, more, cons (p, rest))
+  )
+  | _ _ file sockets links processes -> (file, sockets, links, processes)
+
+// A line that is no number stands for no process and no port.
+let number : str -> u32 :=
+  | digits -> match u32.parse digits with
+    | ok n  -> n
+    | err _ -> 0
+
+let listening : family -> u32 -> str -> list socket -> list socket / alloc, fail oom :=
+  | family pid place sockets -> match text.cut_last ":" place with
+    | none -> sockets
+    | some (host, digits) -> (
+      let port := number digits;
+      cons (
+        socket (port := port, pid := pid, family := family, host := "${host}"),
+        sockets
+      )
+    )
+
+// A socket for both families spells an address of IPv4 as one of IPv6.
+let connected : u32 -> str -> list link -> list link / alloc, fail oom :=
+  | pid place links -> match text.cut "->" place with
+    | none -> links
+    | some (near, far) -> (
+      let here  := text.replace "[::ffff:127.0.0.1]" "127.0.0.1" near;
+      let there := text.replace "[::ffff:127.0.0.1]" "127.0.0.1" far;
+      let port  := port_of near;
+      cons (link (pid := pid, port := port, near := here, far := there), links)
+    )
+
+let port_of : str -> u32 :=
+  | place -> match text.cut_last ":" place with
+    | none             -> 0
+    | some (_, digits) -> number digits

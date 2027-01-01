@@ -1,0 +1,122 @@
+// The only file that starts programs. It starts four, with words that stand here and not
+// one from outside, and all of them only read: lsof, ps, stty and test. What they print
+// does not leave this file as a text, since ps prints the command line of every process.
+// Of the environment it takes two variables of this program itself: HOME and NO_COLOR.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok, result),
+  task.(async, future, join),
+  text.(str, string),
+)
+let env.std.(
+  host.(
+    command, program, reason, request, request_words, variable, with_argument,
+    with_input_from, with_variable
+  ),
+  list.(list),
+  num.u32, process, text,
+)
+let env.(command, lsof)
+
+// The operation behind env.std.process.output, without async. That function gives an
+// empty text for lsof: it reads the output once the program has closed the descriptors
+// that it got, and lsof closes them when it starts and not when it ends.
+let run_command : u32 -> u32 -> ref string -> result (u32, string) u32 / process
+
+// All TCP sockets, and with them the working directory of each process. One start for
+// both takes less time than one after the other. The language makes lsof print a name
+// in Japanese as it is and any other byte as an escape, so its output is always a text.
+let files : () -> command / alloc, fail oom :=
+  | () ->
+    program "/usr/sbin/lsof"
+      |> with_argument "-w"
+      |> with_argument "-nP"
+      |> with_argument "-iTCP"
+      |> with_argument "-d"
+      |> with_argument "cwd"
+      |> with_argument "-FpcftnT"
+      |> with_variable "LC_ALL" "en_US.UTF-8"
+
+// All processes. Without a language ps spells each byte outside of ASCII.
+let family : () -> command / alloc, fail oom :=
+  | () ->
+    program "/bin/ps"
+      |> with_argument "-axww"
+      |> with_argument "-o"
+      |> with_argument "pid=,ppid=,etime=,lstart=,args="
+
+let size : () -> command / alloc, fail oom :=
+  | () ->
+    program "/bin/stty"
+      |> with_argument "size"
+      |> with_input_from "/dev/tty"
+
+// What listens, what is connected and what runs, all from one moment, or what is wrong.
+let {pub} snapshot :
+  () ->
+    result (list lsof.socket, list lsof.link, list command.process) string
+      / alloc, async, diverge, fail oom, fs.read, process, state :=
+  | () -> (
+    let first  := future (text_of_ps   ());
+    let second := future (text_of_lsof ());
+    match (join (first, second)).await with
+      | (_, err cause) -> err "lsof did not start, error ${cause}"
+      | (err cause, _) -> err "ps did not start: ${cause}"
+      | (ok commands, ok open) -> match lsof.read (string.view open) with
+        | (sockets, links, known) -> (
+          let processes := command.read (string.view commands) (ref known);
+          ok (sockets, links, processes)
+        )
+  )
+
+let text_of_ps : () -> result string string / alloc, async, fail oom, process :=
+  | () -> match process.output (family ()) with
+    | ok ended  -> ok ended.text
+    | err cause -> err (reason cause)
+
+// This waits without letting another task run, so ps has to start before it.
+let text_of_lsof : () -> result string u32 / alloc, async, fail oom, process :=
+  | () -> (
+    let asking := files ();
+    match run_command (request 2 asking) asking.parts (request_words asking) with
+      | ok (_, text) -> ok text
+      | err cause    -> err cause
+  )
+
+// The columns of the terminal, or none if there is no terminal. Then nothing starts. One
+// whose size nobody has set says 0. Less than 40 have no room for a row, so they count as
+// unknown too.
+let {pub} columns : () -> option u32 / alloc, async, fail oom, process :=
+  | () -> match process.output (size ()) with
+    | err _    -> none
+    | ok ended -> match text.cut " " (text.trim (string.view ended.text)) with
+      | none -> none
+      | some (_, digits) -> match u32.parse digits with
+        | ok n when 39 < n -> some n
+        | _                -> none
+
+// Whether the output goes to a terminal and nobody has asked for a plain one. test has
+// the output of this program, and ends with 0 if that is a terminal.
+let {pub} colors : () -> bool / alloc, async, fail oom, process :=
+  | () -> match variable "NO_COLOR" with
+    | ok (some value) when 0 < str.len (string.view value) -> false
+    | _ -> match process.run (shows ()) with
+      | ok 0 -> true
+      | _    -> false
+
+let shows : () -> command / alloc, fail oom :=
+  | () ->
+    program "/bin/test"
+      |> with_argument "-t"
+      |> with_argument "1"
+
+// The folder of the user, or "".
+let {pub} home : () -> string / process :=
+  | () -> match variable "HOME" with
+    | ok (some folder) -> folder
+    | _                -> ""

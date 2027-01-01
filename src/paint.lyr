@@ -1,0 +1,69 @@
+// Colors and links for a terminal, or the same text without them. Nothing here has an
+// effect on anything, and every sequence for the terminal stands here.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  text.(str, string),
+)
+let env.std.(num.u32, text, text.grapheme)
+
+// The colors are those of the terminal, so that a light theme has its own.
+let {pub} style := (
+  | plain
+  | bold
+  | faint
+  | green
+  | blue
+  | yellow
+  | purple
+  | page
+)
+
+let {pub} on : bool -> style -> str -> string / alloc, fail oom :=
+  | _ _ ""        -> ""
+  | false _ words -> "${words}"
+  | true style words -> match code style with
+    | ""     -> "${words}"
+    | number -> "\u{1b}[${number}m${words}\u{1b}[0m"
+
+let code : style -> str :=
+  | plain  -> ""
+  | bold   -> "1"
+  | faint  -> "2"
+  | green  -> "32"
+  | blue   -> "34"
+  | yellow -> "33"
+  | purple -> "35"
+  | page   -> "4;32"
+
+// A link to the page of a port. Its address has nothing in it but the number.
+let {pub} link : bool -> u32 -> string -> string / alloc, fail oom :=
+  | false _ words   -> words
+  | true port words ->
+    "\u{1b}]8;;http://localhost:${port}/\u{1b}\\${words}\u{1b}]8;;\u{1b}\\"
+
+// One line or more, with the column at which the next letter comes.
+let {pub} line := (
+  text : string,
+  at   : u32,
+)
+
+let {pub} blank :=
+  | () -> line (text := "", at := 0)
+
+// Put a word at a column, or right behind the last one if that is further on. bare is
+// what one sees of the word. An empty word leaves the line as it is, so that no line
+// ends in blanks.
+let {pub} put : u32 -> str -> string -> line -> line / alloc, fail oom :=
+  | _ "" _ so_far -> so_far
+  | column bare word so_far -> (
+    let from := u32.greatest column so_far.at;
+    let gap  := text.repeat (from - so_far.at) " ";
+    line (text := "${so_far.text}${gap}${word}", at := from + grapheme.columns bare)
+  )
+
+let {pub} ended : line -> string / alloc, fail oom :=
+  | l -> "${l.text}\n"

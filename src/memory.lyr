@@ -1,0 +1,189 @@
+// What each port has answered, so that a server gets one request after its start and not
+// one for each look. The file has the port, the pid, the start of the process, whether
+// there was a page, and its title. save is the only function of the program that writes.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(fs, list, list.(cons, list, nil), num.u32, option, text)
+let env.(ask, command.(process), label, ports, ports.(port))
+
+// One line of the file. outcome is page, or the words for what came instead of one.
+let {pub} entry := (
+  port    : u32,
+  pid     : u32,
+  started : string,
+  outcome : string,
+  title   : string,
+)
+
+// The folder of the file, or "" without a home. Then nothing is read or written.
+let {pub} folder_in : str -> string / alloc, fail oom :=
+  | home when text.starts "/" home -> "${home}/Library/Caches/portusage"
+  | _                              -> ""
+
+// The text of the file, or "" if there is none or it cannot be read.
+let {pub} text_in : str -> string / alloc, fail oom, fs.read :=
+  | ""     -> ""
+  | folder -> (
+    let file := "${folder}/answers";
+    match fs.is_file file with
+      | false -> ""
+      | true  -> match fs.read_to_string file with
+        | ok text -> text
+        | err _   -> ""
+  )
+
+// A line that is not whole counts as none, and columns behind the title are not read, since
+// another version of this program can have written them. The last line is whole only with
+// its line break, since half an outcome or half a title would look like another one. The
+// start stays as ps prints it, with two blanks before a day below 10, and is never shown.
+let {pub} read : str -> list entry / alloc, diverge, fail oom, state :=
+  | source -> match text.cut_last "\n" source with
+    | none            -> nil
+    | some (whole, _) -> text.lines with_line nil whole
+
+let with_line : list entry -> str -> list entry / alloc, diverge, fail oom, state :=
+  | found line -> (
+    let (port, rest) := field line;
+    let (pid, rest) := field rest;
+    let (started, rest) := field rest;
+    let (outcome, rest) := text.cut "\t" rest |> option.or_value ("", "");
+    let (title, _) := field rest;
+    match (u32.parse port, u32.parse pid, outcome) with
+      | (_, _, "") -> found
+      | (ok port, ok pid, _) -> (
+        let new := entry (
+          port    := port,
+          pid     := pid,
+          started := "${started}",
+          outcome := label.clean outcome,
+          title   := label.clean title,
+        );
+        cons (new, found)
+      )
+      | _                    -> found
+  )
+
+let field : str -> (str, str) :=
+  | line -> match text.cut "\t" line with
+    | some found -> found
+    | none       -> (line, "")
+
+// What this very process has answered at this port, if it was asked before.
+let {pub} answer_of :
+  ref port -> ref (list entry) -> option ask.answer / alloc, fail oom :=
+  | _ nil -> none
+  | p (cons (e, _)) when same p e -> some (recalled e)
+  | p (cons (_, rest))            -> answer_of p rest
+
+let same : ref port -> ref entry -> bool :=
+  | p e when (p.number = e.port) ∧ (p.pid = e.pid) ->
+    text.equal (string.view p.started) (string.view e.started)
+  | _ _ -> false
+
+let recalled : ref entry -> ask.answer / alloc, fail oom :=
+  | e -> match string.view e.outcome with
+    | "page" ->
+      ask.answer (
+        page   := true,
+        title  := "${e.title}",
+        said   := "",
+        server := "",
+        scheme := "http",
+      )
+    | said   -> ask.without "${said}" ""
+
+// The next text of the file: the answers of these ports, and those before them whose
+// process still runs.
+let {pub} renewed :
+  ref (list entry) -> ref (list process) -> ref (list (port, ask.answer)) ->
+    string / alloc, diverge, fail oom :=
+  | old processes seen -> (
+    let fresh := list.look with_answer "" seen;
+    list.look (with_old processes seen) fresh old
+  )
+
+let with_answer :
+  string -> ref (port, ask.answer) -> string / alloc, diverge, fail oom :=
+  | so_far (p, a) -> match (keeps p a, a.page) with
+    | (false, _)    -> so_far
+    | (true, true)  -> (
+      let title := label.fit 200 (string.view a.title);
+      "${so_far}${p.number}\t${p.pid}\t${p.started}\tpage\t${title}\n"
+    )
+    | (true, false) -> "${so_far}${p.number}\t${p.pid}\t${p.started}\t${a.said}\t\n"
+
+// A server that has just started may not be ready, so only a page counts then.
+let keeps : ref port -> ref ask.answer -> bool :=
+  | p _ when p.way = 0 -> false
+  | p a -> match string.view p.started with
+    | "" -> false
+    | _  -> a.page ∨ 29 < p.age
+
+let with_old :
+  ref (list process) -> ref (list (port, ask.answer)) -> string -> ref entry ->
+    string / alloc, fail oom :=
+  | processes seen so_far e -> (
+    match runs processes e ∧ ¬(list.any (is_of e) seen) with
+      | false -> so_far
+      | true -> "${so_far}${e.port}\t${e.pid}\t${e.started}\t${e.outcome}\t${e.title}\n"
+  )
+
+let is_of : ref entry -> ref (port, ask.answer) -> bool :=
+  | e (p, _) -> same p e
+
+let runs : ref (list process) -> ref entry -> bool :=
+  | processes e -> match ports.find e.pid processes with
+    | none   -> false
+    | some p -> text.equal (string.view p.started) (string.view e.started)
+
+// Write the text to a new file that only the user can read, and put it in the place of
+// the old one. If a step fails, the old file stays and nobody hears of it.
+let {pub} save : str -> ref string -> () / alloc, fail oom, fs.read, fs.write :=
+  | "" _ -> ()
+  | folder text -> match has_folder "${folder}" with
+    | false -> ()
+    | true  -> (
+      let fresh := "${folder}/answers.new";
+      match written fresh text with
+        | false -> dropped fresh
+        | true  -> match fs.rename fresh "${folder}/answers" with
+          | ok _  -> ()
+          | err _ -> dropped fresh
+    )
+
+let has_folder : ref string -> bool / alloc, fail oom, fs.read, fs.write :=
+  | folder -> match fs.is_dir folder with
+    | true  -> true
+    | false -> made folder
+
+let made : ref string -> bool / alloc, fail oom, fs.read, fs.write :=
+  | folder -> match fs.create_dir_all folder with
+    | err _ -> false
+    | ok _  -> match fs.set_permissions 448 folder with
+      | ok _  -> true
+      | err _ -> false
+
+// The file gets its permissions while it is empty. One that is there already belongs to
+// another run, or to one that was stopped, so this one gives up and the next can write.
+let written : ref string -> ref string -> bool / fs.write :=
+  | fresh text -> match fs.create_new_text fresh "" with
+    | err _ -> false
+    | ok _  -> match fs.set_permissions 384 fresh with
+      | err _ -> false
+      | ok _  -> match fs.write_text fresh text with
+        | err _ -> false
+        | ok _  -> true
+
+let dropped : ref string -> () / fs.write :=
+  | fresh -> (
+    let _ := fs.remove_file fresh;
+    ()
+  )

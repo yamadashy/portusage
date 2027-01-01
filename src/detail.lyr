@@ -1,0 +1,104 @@
+// Lays out all that is known about one port. Nothing here has an effect on anything.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.(list, list.(cons, list, nil), text)
+let env.(ask, command.(process), label, ports, ports.(port), words)
+
+let {pub} shown :
+  ref (list port) -> ref (list process) -> ref port -> ref ask.answer ->
+    string / alloc, diverge, fail oom :=
+  | all processes p seen -> (
+    let first  := page_lines p seen;
+    let second := process_lines all processes p;
+    let third  := address_lines p seen;
+    "${p.number}  ${p.what}\n\n${first}${second}${third}"
+  )
+
+let page_lines : ref port -> ref ask.answer -> string / alloc, diverge, fail oom :=
+  | p seen -> (
+    let url := match string.view seen.scheme with
+      | "" -> ""
+      | s  -> "${s}://localhost:${p.number}/";
+    let page  := label.fit 160 (in_words seen);
+    let front := "${line "page" (string.view page)}${line "open" (string.view url)}";
+    "${front}${line "project" (string.view p.project)}${line "branch" (string.view p.branch)}"
+  )
+
+let in_words : ref ask.answer -> str :=
+  | seen -> match (seen.page, string.view seen.title) with
+    | (false, _)    -> string.view seen.said
+    | (true, "")    -> "a page without a title"
+    | (true, title) -> title
+
+let process_lines :
+  ref (list port) -> ref (list process) -> ref port ->
+    string / alloc, diverge, fail oom :=
+  | all processes p -> (
+    let pids    := list.look number_after "" (ref p.others);
+    let start   := "${p.started}, ${words.age p.age} ago";
+    let parents := chain 30 processes "" p.parent;
+    let same    := list.look (same_process p) "" all;
+    let beside  := list.look (same_moment  p) "" all;
+    let front   :=
+      "${line "pid" (string.view pids)}${line "started" (string.view start)}";
+    let mid := "${front}${line "started by" (string.view parents)}";
+    "${mid}${line "also has" (string.view same)}${line "started with" (string.view beside)}"
+  )
+
+let address_lines : ref port -> ref ask.answer -> string / alloc, fail oom :=
+  | p seen -> (
+    let front :=
+      "${line "listens at" (string.view p.places)}${line "scope" (words.scope p.network)}";
+    "${front}${line "used by" (words.or_dash (string.view p.users))}${line "server" (string.view seen.server)}"
+  )
+
+// A fact that is not there has no line.
+let line : str -> str -> string / alloc, fail oom :=
+  | _ "" -> ""
+  | name value -> (
+    let gap := text.repeat (13 - str.len name) " ";
+    "  ${name}${gap}${value}\n"
+  )
+
+let number_after : string -> ref u32 -> string / alloc, fail oom :=
+  | "" n     -> "${u32 n}"
+  | so_far n -> "${so_far}, ${u32 n}"
+
+let same_process : ref port -> string -> ref port -> string / alloc, fail oom :=
+  | p so_far q when (q.pid = p.pid) ∧ ¬(q.number = p.number) ->
+    number_after so_far q.number
+  | _ so_far _ -> so_far
+
+// Servers that one program has started in the same second belong together.
+let same_moment : ref port -> string -> ref port -> string / alloc, fail oom :=
+  | p so_far q when ¬(q.pid = p.pid) ∧ (q.parent = p.parent) ∧ 1 < p.parent -> (
+    match text.equal (string.view q.started) (string.view p.started) with
+      | true  -> number_after so_far q.number
+      | false -> so_far
+  )
+  | _ so_far _ -> so_far
+
+// The names of the parents, the nearest first, up to an app. The number ends a circle,
+// which one snapshot cannot have.
+let chain : u32 -> ref (list process) -> string -> u32 -> string / alloc, fail oom :=
+  | 0 _ so_far _ -> so_far
+  | left processes so_far pid when 1 < pid -> (
+    match ports.find pid processes with
+      | none   -> so_far
+      | some p -> (
+        let more := match string.view so_far with
+          | "" -> "${p.what}"
+          | s  -> "${s}, ${p.what}";
+        match p.app with
+          | true  -> more
+          | false -> chain (left - 1) processes more p.parent
+      )
+  )
+  | _ _ so_far _ -> so_far

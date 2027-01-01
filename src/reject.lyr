@@ -1,0 +1,24 @@
+// Must be refused: a reader of titles that calls a port on the way. Do not change its
+// types to make it build.
+let env.core.(
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc),
+  option.(none, some),
+  task.(async),
+  text.(bytes, string),
+)
+let env.std.io.(println)
+let env.(ask, label, title)
+
+let title_of : bytes -> string / alloc, async, diverge, fail oom, state :=
+  | page -> match title.find_title 0 page with
+    | some name -> label.of_html name
+    | none      -> called ()
+
+let called :=
+  | () -> match ask.page ask.four 80 with
+    | ask.answer (page := _, title := title, said := _, server := _, scheme := _) -> title
+
+let main :=
+  | () -> println (title_of (bytes "<p>hello</p>"))

@@ -1,0 +1,236 @@
+// Texts of other programs, made fit for one cell of the table. A title or a name may hold
+// anything, so what a terminal would obey instead of showing has to go.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u32, u64),
+  option.(none, option, some),
+  result.(ok, result),
+  text.(bytes, str, string),
+)
+let env.std.(
+  num.(hexadecimal),
+  parse, text, text.builder,
+  text.builder.(builder),
+  text.characters, text.grapheme, text.utf8,
+)
+
+// Longer texts are cut before they are read. Nothing of that size is ever shown.
+let most : u32 := 4000
+
+// The text of an element of HTML: bytes in, clean text out.
+let {pub} of_html : bytes -> string / alloc, diverge, fail oom, state :=
+  | data -> (
+    let raw   := of_bytes data;
+    let plain := without_entities (string.view raw);
+    clean (string.view plain)
+  )
+
+// A byte that is no UTF-8 becomes U+FFFD.
+let of_bytes : bytes -> string / alloc, diverge, fail oom, state :=
+  | data -> (
+    let desk := arena 40000;
+    let out  := mut (builder.empty_in desk);
+    decoded 0 data out;
+    builder.text out
+  )
+
+let decoded : u32 -> bytes -> mut builder -> () / alloc, diverge, fail oom, state :=
+  | at data out when at < most -> (
+    match characters.decode at data with
+      | none -> ()
+      | some (code, next) -> (
+        builder.add_char code out;
+        decoded next data out
+      )
+  )
+  | _ _ _ -> ()
+
+let without_entities : str -> string / alloc, diverge, fail oom, state :=
+  | source -> (
+    let desk := arena 40000;
+    let out  := mut (builder.empty_in desk);
+    spelled source out;
+    builder.text out
+  )
+
+// What an entity stands for is not read again, so &amp;lt; is &lt; and no bracket.
+let spelled : str -> mut builder -> () / alloc, diverge, fail oom, state :=
+  | source out -> match text.cut "&" source with
+    | none -> builder.add source out
+    | some (before, rest) -> (
+      builder.add before out;
+      match entity rest with
+        | some (code, after) -> (
+          builder.add_char code out;
+          spelled after out
+        )
+        | none -> (
+          builder.add "&" out;
+          spelled rest out
+        )
+    )
+
+let entity : str -> option (u32, str) :=
+  | rest -> match text.cut ";" rest with
+    | some (name, after) when str.len name < 10 -> (
+      match named name with
+        | 0    -> none
+        | code -> some (code, after)
+    )
+    | _                                         -> none
+
+// 0 if the name is unknown. Then the text stays as it is.
+let named : str -> u32 :=
+  | "amp"    -> 38
+  | "lt"     -> 60
+  | "gt"     -> 62
+  | "quot"   -> 34
+  | "apos"   -> 39
+  | "nbsp"   -> 160
+  | "copy"   -> 169
+  | "reg"    -> 174
+  | "trade"  -> 8482
+  | "middot" -> 183
+  | "bull"   -> 8226
+  | "hellip" -> 8230
+  | "ndash"  -> 8211
+  | "mdash"  -> 8212
+  | "lsquo"  -> 8216
+  | "rsquo"  -> 8217
+  | "ldquo"  -> 8220
+  | "rdquo"  -> 8221
+  | "laquo"  -> 171
+  | "raquo"  -> 187
+  | "times"  -> 215
+  | "larr"   -> 8592
+  | "rarr"   -> 8594
+  | name     -> match text.drop_start "#" name with
+    | none        -> 0
+    | some digits -> numbered digits
+
+let numbered : str -> u32 :=
+  | digits -> match text.drop_start "x" digits with
+    | some rest -> number (parse.based hexadecimal 1114111 rest)
+    | none -> match text.drop_start "X" digits with
+      | some rest -> number (parse.based hexadecimal 1114111 rest)
+      | none      -> number (parse.natural 1114111 digits)
+
+let number : result u64 parse.problem -> u32 :=
+  | ok n when n < 1114112 -> u32 n
+  | _                     -> 0
+
+// Where the reader is: in the text or within a sequence for the terminal.
+let mode := (
+  | plain
+  | escape
+  | control
+  | command
+  | command_end
+)
+
+// One line without control characters, sequences for the terminal and marks that turn
+// the direction of the row. Blanks and line breaks become one blank.
+let {pub} clean : str -> string / alloc, diverge, fail oom, state :=
+  | source -> (
+    let desk := arena 40000;
+    let out  := mut (builder.empty_in desk);
+    let (short, _) := utf8.within most source;
+    cleaned plain false short out;
+    builder.text out
+  )
+
+let cleaned :
+  mode -> bool -> str -> mut builder -> () / alloc, diverge, fail oom, state :=
+  | how gap source out -> match (how, utf8.next source) with
+    | (_, none)               -> ()
+    | (plain, some (c, rest)) -> plainly (kind_of c) c gap rest out
+    | (_,     some (c, rest)) -> cleaned (behind how c) gap rest out
+
+let plainly :
+  kind -> u32 -> bool -> str -> mut builder -> () / alloc, diverge, fail oom, state :=
+  | shown code gap rest out -> (
+    spaced gap out;
+    builder.add_char code out;
+    cleaned plain false rest out
+  )
+  | blank _ _ rest out          -> cleaned plain true rest out
+  | hidden _ gap rest out       -> cleaned plain gap  rest out
+  | (starts how) _ gap rest out -> cleaned how   gap  rest out
+
+let spaced : bool -> mut builder -> () / alloc, fail oom, state :=
+  | true out when 0 < builder.len out -> builder.add " " out
+  | _ _ -> ()
+
+let kind := (
+  | shown
+  | blank
+  | hidden
+  | starts mode
+)
+
+let kind_of : u32 -> kind :=
+  | 27    -> starts escape
+  | 144   -> starts command
+  | 152   -> starts command
+  | 155   -> starts control
+  | 157   -> starts command
+  | 158   -> starts command
+  | 159   -> starts command
+  | 32    -> blank
+  | 133   -> blank
+  | 160   -> blank
+  | 173   -> hidden
+  | 1564  -> hidden
+  | 8203  -> hidden
+  | 8206  -> hidden
+  | 8207  -> hidden
+  | 8232  -> blank
+  | 8233  -> blank
+  | 12288 -> blank
+  | 65279 -> hidden
+  | c when 8 < c ∧ c < 14         -> blank
+  | c when c < 32                 -> hidden
+  | c when 126    < c ∧ c < 160   -> hidden
+  | c when 8233   < c ∧ c < 8239  -> hidden
+  | c when 8287   < c ∧ c < 8304  -> hidden
+  | c when 65528  < c ∧ c < 65532 -> hidden
+  | c when 917503 < c ∧ c < 917632 -> hidden
+  | _                              -> shown
+
+// The mode behind one more character of a sequence, which is never shown itself.
+let behind : mode -> u32 -> mode :=
+  | escape 91 -> control
+  | escape 93 -> command
+  | escape 80 -> command
+  | escape 88 -> command
+  | escape 94 -> command
+  | escape 95 -> command
+  | escape c when 31 < c ∧ c < 48 -> escape
+  | escape _ -> plain
+  | control c when 31 < c ∧ c < 64 -> control
+  | control _     -> plain
+  | command 7     -> plain
+  | command 156   -> plain
+  | command 27    -> command_end
+  | command _     -> command
+  | command_end _ -> plain
+  | plain _       -> plain
+
+// The text in at most so many columns of a terminal, with … for what is missing.
+let {pub} fit : u32 -> str -> string / alloc, diverge, fail oom :=
+  | columns source when grapheme.columns source ≤ columns -> "${source}"
+  | columns source -> (
+    let (kept, _) := cut_at 0 columns source source;
+    "${text.trim_end kept}…"
+  )
+
+// Take whole letters while a column for the … is left.
+let cut_at : u32 -> u32 -> str -> str -> (str, str) / diverge :=
+  | used columns rest whole -> match grapheme.next rest with
+    | none -> (whole, "")
+    | some (letter, later) -> match used + grapheme.columns letter with
+      | n when n < columns -> cut_at n columns later whole
+      | _                  -> utf8.within (str.len whole - str.len rest) whole

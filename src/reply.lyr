@@ -1,0 +1,269 @@
+// What a server has said, read from its bytes. The bytes may stop anywhere, since the
+// time for an answer can end within one. Nothing here has an effect on anything.
+let env.core.(
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+)
+let env.std.(num.u32, text)
+let env.(label, octets, octets.(find, here, part), title)
+
+// title is that of a page, or "", and said what to tell of an answer that is no page, or
+// "" if nothing has come that can be judged. server is what the server calls itself, or "".
+let {pub} reply := (
+  page   : bool,
+  title  : string,
+  said   : string,
+  server : string,
+  http   : bool,
+)
+
+// Bytes behind this offset are not read. A title stands near the start of a page.
+let {pub} most : u32 := 65536
+
+// How many bytes the answer is worth: 0 as long as nobody can tell. Only a page of HTML
+// can have a title, so of anything else the head is enough.
+let {pub} worth : bytes -> u32 / diverge :=
+  | data when ¬(speaks_http data) -> 1
+  | data -> match body_of data with
+    | none -> 0
+    | some body -> match readable (status_of data) (kind_of body data) with
+      | false -> 1
+      | true  -> match field "\ncontent-length:" body data with
+        | ""     -> most
+        | digits -> match u32.parse digits with
+          | ok n when n < most -> body + n
+          | _                  -> most
+
+// Whether these bytes, or as many as there are, start an answer of HTTP.
+let speaks_http : bytes -> bool :=
+  | data -> match str.from_utf8 (part 0 (u32.least 5 (slice.len data)) data) with
+    | ok start -> text.starts start "HTTP/"
+    | err _    -> false
+
+// The offset behind the empty line that ends the head.
+let body_of : bytes -> option u32 / diverge :=
+  | data -> match find "\r\n\r\n" 0 data with
+    | some at -> some (at + 4)
+    | none    -> match find "\n\n" 0 data with
+      | some at -> some (at + 2)
+      | none    -> none
+
+// The value of a field of the head, or "" without one. The name stands with the line
+// feed before it and the colon behind it.
+let field : str -> u32 -> bytes -> str / diverge :=
+  | name body data -> match find name 0 data with
+    | some at when at < body -> (
+      let from := at + str.len name;
+      match find "\n" from data with
+        | none      -> ""
+        | some stop -> text.trim (as_text (part from stop data))
+    )
+    | _                      -> ""
+
+let as_text : bytes -> str :=
+  | data -> match str.from_utf8 data with
+    | ok known -> known
+    | err _    -> ""
+
+let content := (
+  | html
+  | json
+  | words
+  | events
+  | image
+  | unnamed
+  | other
+)
+
+let kind_of : u32 -> bytes -> content / diverge :=
+  | body data -> named (str.bytes (field "\ncontent-type:" body data))
+
+let named : bytes -> content / diverge :=
+  | data when slice.len data = 0 -> unnamed
+  | data -> match (find "html" 0 data, find "json" 0 data) with
+    | (some _, _) -> html
+    | (_, some _) -> json
+    | _ -> match (here "text/event-stream" 0 data, here "text/" 0 data) with
+      | (true, _) -> events
+      | (_, true) -> words
+      | _ -> match here "image/" 0 data with
+        | true  -> image
+        | false -> other
+
+// Only a page that the server vouches for with 200 has a title worth reading.
+let readable : u32 -> content -> bool :=
+  | 200 html    -> true
+  | 200 unnamed -> true
+  | _ _         -> false
+
+// Whether the title is complete, asked only where a tag has just ended.
+let {pub} has_title : bytes -> bool / diverge :=
+  | data -> match body_of data with
+    | none -> false
+    | some body -> match title.find_title body data with
+      | some _ -> true
+      | none   -> false
+
+let {pub} of : bytes -> reply / alloc, diverge, fail oom, state :=
+  | data when slice.len data < 5 ∨ ¬(speaks_http data) -> no_page "not web" "" false
+  | data -> match body_of data with
+    | none      -> no_page "" "" true
+    | some body -> judged (status_of data) body data (server_in body data)
+
+let no_page : string -> string -> bool -> reply :=
+  | said server http ->
+    reply (page := false, title := "", said := said, server := server, http := http)
+
+let judged : u32 -> u32 -> bytes -> string -> reply / alloc, diverge, fail oom, state :=
+  | status body data server -> (
+    let kind := kind_of body data;
+    match (readable status kind, status) with
+      | (true, _)    -> titled kind (title_in body data) server
+      | (false, 200) -> no_page "no page (${word kind})" server true
+      | (false, 0)   -> no_page "no page (no status)"    server true
+      | (false, n)   -> no_page "no page (${n})"         server true
+  )
+
+// Without a type an answer counts as HTML if it has a title.
+let titled : content -> string -> string -> reply :=
+  | unnamed "" server -> no_page "no page (no type)" server true
+  | _ title server    ->
+    reply (page := true, title := title, said := "", server := server, http := true)
+
+let title_in : u32 -> bytes -> string / alloc, diverge, fail oom, state :=
+  | body data -> match title.find_title body data with
+    | none      -> ""
+    | some name -> label.of_html name
+
+let server_in : u32 -> bytes -> string / alloc, diverge, fail oom, state :=
+  | body data -> (
+    let first  := label.clean (field "\nserver:" body data);
+    let second := label.clean (field "\nx-powered-by:" body data);
+    match (string.view first, string.view second) with
+      | (_, "") -> first
+      | ("", _) -> second
+      | _       -> "${first}, ${second}"
+  )
+
+// 0 for a status that is no number.
+let status_of : bytes -> u32 :=
+  | data -> match u32.parse (as_text (part 9 12 data)) with
+    | ok n  -> n
+    | err _ -> 0
+
+let word : content -> str :=
+  | html    -> "HTML"
+  | json    -> "JSON"
+  | words   -> "plain text"
+  | events  -> "event stream"
+  | image   -> "image"
+  | unnamed -> "no type"
+  | other   -> "another type"
+
+// Where an answer sends the reader: nowhere, to another path of the same port, or to a
+// place that this program does not ask.
+let {pub} target := (
+  | stays
+  | goes string
+  | leaves
+)
+
+// path is the one that was asked, for a target that counts from there.
+let {pub} target_of : u32 -> str -> bytes -> target / alloc, diverge, fail oom :=
+  | port path data when speaks_http data ∧ sends (status_of data) -> (
+    match body_of data with
+      | none -> stays
+      | some body -> match field "\nlocation:" body data with
+        | ""    -> stays
+        | place -> safe (within port path (without_mark place))
+  )
+  | _ _ _ -> stays
+
+let sends : u32 -> bool :=
+  | 301 -> true
+  | 302 -> true
+  | 303 -> true
+  | 307 -> true
+  | 308 -> true
+  | _   -> false
+
+let without_mark : str -> str :=
+  | place -> match text.cut "#" place with
+    | some (front, _) -> front
+    | none            -> place
+
+let within : u32 -> str -> str -> target / alloc, fail oom :=
+  | port path place -> (
+    let rest := match text.drop_start "http:" place with
+      | some later -> later
+      | none       -> place;
+    match text.drop_start "//" rest with
+      | some later -> behind_host port later
+      | none       -> beside path rest
+  )
+
+let behind_host : u32 -> str -> target / alloc, fail oom :=
+  | port place -> (
+    let (host, path) := match text.cut "/" place with
+      | some found -> found
+      | none       -> (place, "");
+    match own port host with
+      | true  -> goes "/${path}"
+      | false -> leaves
+  )
+
+let own : u32 -> str -> bool / alloc, fail oom :=
+  | port host -> match host with
+    | "localhost" -> decide_bool (port = 80)
+    | "127.0.0.1" -> decide_bool (port = 80)
+    | "[::1]"     -> decide_bool (port = 80)
+    | _ -> (
+      let four := "127.0.0.1:${port}";
+      let six  := "[::1]:${port}";
+      let name := "localhost:${port}";
+      text.equal host (string.view name)
+        ∨ text.equal host (string.view four)
+        ∨ text.equal host (string.view six)
+    )
+
+let beside : str -> str -> target / alloc, fail oom :=
+  | _ place when text.starts "/" place -> goes "${place}"
+  | path place -> (
+    let front := before_query path;
+    match (text.starts "?" place, text.has ":" (before_query place)) with
+      | (true, _) -> goes "${front}${place}"
+      | (_, true) -> leaves
+      | _ -> match text.cut_last "/" front with
+        | some (above, _) -> goes "${above}/${place}"
+        | none            -> goes "/${place}"
+  )
+
+let before_query : str -> str :=
+  | place -> match text.cut "?" place with
+    | some (front, _) -> front
+    | none            -> place
+
+// The path goes into the next request, so a blank or a line break must not be in it.
+let safe : target -> target / diverge :=
+  | goes path -> (
+    match visible 0 (str.bytes (string.view path)) with
+      | true  -> goes path
+      | false -> leaves
+  )
+  | stays     -> stays
+  | leaves    -> leaves
+
+let visible : u32 -> bytes -> bool / diverge :=
+  | at data when at < slice.len data -> (
+    match 32 < data[at] ∧ data[at] < 127 with
+      | true  -> visible (at + 1) data
+      | false -> false
+  )
+  | _ _ -> true

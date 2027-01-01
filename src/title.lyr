@@ -1,0 +1,71 @@
+// The title of a page, found in its bytes. Nothing here has an effect on anything.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge),
+  num.(u8, u32),
+  option.(none, option, some),
+  text.(bytes, str),
+)
+let env.octets
+let env.octets.(find, here)
+
+// The bytes between the tags of the first title, from an offset on. Comments, scripts,
+// styles and drawings can hold a title that is not that of the page.
+let {pub} find_title : u32 -> bytes -> option bytes / diverge :=
+  | at data -> match find "<" at data with
+    | none -> none
+    | some open -> match skipped (open + 1) data with
+      | ""    -> (
+        match tag "title" (open + 1) data with
+          | false -> find_title (open + 1) data
+          | true  -> match tag_end 0 (open + 6) data with
+            | none -> none
+            | some from -> match find "</title" from data with
+              | none      -> none
+              | some stop -> some (octets.part from stop data)
+      )
+      | close -> match find close (open + 1) data with
+        | none    -> none
+        | some at -> find_title (at + 1) data
+
+// What ends the part that starts here, if it is one to leave out.
+let skipped : u32 -> bytes -> str / diverge :=
+  | at data -> match here "!--" at data with
+    | true  -> "-->"
+    | false -> match tag "script" at data with
+      | true  -> "</script"
+      | false -> match tag "style" at data with
+        | true  -> "</style"
+        | false -> match tag "svg" at data with
+          | true  -> "</svg"
+          | false -> ""
+
+// Whether the name of a tag stands here as a whole word.
+let tag : str -> u32 -> bytes -> bool / diverge :=
+  | name at data -> match here name at data with
+    | false -> false
+    | true  -> ends_name (at + str.len name) data
+
+let ends_name : u32 -> bytes -> bool :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 62 -> true
+      | 47 -> true
+      | b  -> b < 33
+  )
+  | _ _ -> false
+
+// The offset behind the > of a tag. One within quotes belongs to an attribute. quote is
+// the byte of the open quote, or 0.
+let tag_end : u8 -> u32 -> bytes -> option u32 / diverge :=
+  | quote at data when at < slice.len data -> (
+    match (quote, data[at]) with
+      | (0, 62)           -> some (at + 1)
+      | (0, 34)           -> tag_end 34 (at + 1) data
+      | (0, 39)           -> tag_end 39 (at + 1) data
+      | (0, _)            -> tag_end 0  (at + 1) data
+      | (q, b) when q = b -> tag_end 0  (at + 1) data
+      | (q, _)            -> tag_end q  (at + 1) data
+  )
+  | _ _ _ -> none

@@ -1,0 +1,184 @@
+// portusage shows what runs on each listening TCP port of this Mac, and portusage 3000
+// all that is known about one of them.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok, result),
+  task.(async, future, join),
+  text.(str, string),
+)
+let env.std.(
+  host.(argument, exit, failure, print, success, warn),
+  list,
+  list.(cons, list, nil),
+  num.(problem),
+  num.u32, option, text,
+)
+let env.(
+  ask,
+  command.(process),
+  detail, groups, memory, ports,
+  ports.(port),
+  run,
+)
+
+let help : str := """
+  portusage        what runs on each listening TCP port of this Mac, by project
+  portusage 3000   all that is known about one port, which is asked again
+
+  A row has the port, the title of its page or the name of its script, the script, and
+  behind the arrow who is connected at this moment. The age is that of the process.
+
+  A server gets one request for its page after its start. The answer is remembered in
+  ~/Library/Caches/portusage/.
+
+  """
+
+// How a run ends: with a text for the output and one for the memory in a folder, or with
+// words about what is wrong.
+let ending := (
+  | shown  (string, string, string)
+  | failed string
+  | misused
+)
+
+// The row names all that the program may do. Of the functions here only this one may
+// write a file, and it does so with memory.save once the text is out.
+let main :
+  () ->
+    exit
+      / alloc, async, diverge, fail oom, fs.read, fs.write, io, net, process, state :=
+  | () -> match answered (argument 0) (argument 1) with
+    | misused -> usage ()
+    | failed cause -> (
+      warn "portusage: ${cause}";
+      failure 1
+    )
+    | shown (text, folder, next) -> (
+      let how := printed text;
+      memory.save (string.view folder) next;
+      how
+    )
+
+let answered :
+  option string -> option string ->
+    ending / alloc, async, diverge, fail oom, fs.read, net, process, state :=
+  | none _               -> looked 0
+  | (some "--help") none -> shown ("${help}", "", "")
+  | (some word)     none -> asked (u32.parse (string.view word))
+  | _ _ -> misused
+
+let asked :
+  result u32 problem ->
+    ending / alloc, async, diverge, fail oom, fs.read, net, process, state :=
+  | ok n when 0 < n ∧ n < 65536 -> looked n
+  | _                           -> misused
+
+let usage : () -> exit / alloc, fail oom, io :=
+  | () -> (
+    warn "usage: portusage [PORT | --help]";
+    failure 2
+  )
+
+let printed : string -> exit / io :=
+  | text -> match print text with
+    | ok _  -> success
+    | err _ -> failure 1
+
+// Look at all ports, or at one if there is a number. What the file of answers has is read
+// for both, since both change it.
+let looked :
+  u32 -> ending / alloc, async, diverge, fail oom, fs.read, net, process, state :=
+  | number -> match run.snapshot () with
+    | err cause -> failed cause
+    | ok (sockets, links, processes) -> (
+      let known  := ports.known sockets (ref links) (ref processes);
+      let home   := run.home ();
+      let folder := memory.folder_in (string.view home);
+      let old    := memory.text_in   (string.view folder);
+      let before := memory.read      (string.view old);
+      match seen_at number (ref before) known (ref processes) with
+        | (text, nil) when number = 0 -> shown (text, "", "")
+        | (text, nil)                 -> failed text
+        | (text, seen) -> (
+          let next := memory.renewed (ref before) (ref processes) (ref seen);
+          shown (text, needed folder (string.view old) (string.view next), next)
+        )
+    )
+
+// The folder, or "" if the file has this text already.
+let needed : string -> str -> str -> string :=
+  | folder old next -> match text.equal old next with
+    | true  -> ""
+    | false -> folder
+
+// The text to show, and the ports with what they have answered. Without a port it is the
+// words for that.
+let seen_at :
+  u32 -> ref (list memory.entry) -> list port -> ref (list process) ->
+    (string, list (port, ask.answer))
+      / alloc, async, diverge, fail oom, net, process, state :=
+  | 0 _ nil _ -> ("No TCP port is listening.\n", nil)
+  | 0 before known processes -> (
+    let answers := answers_of 0 (list.size (ref known)) before (ref known);
+    let seen    := list.zip answers known;
+    let colors  := run.colors ();
+    let columns := run.columns () |> option.or_value groups.widest;
+    (groups.shown colors columns processes (ref seen), seen)
+  )
+  | number _ known processes -> match told number (ref known) (ref known) processes with
+    | none -> ("nothing listens on port ${number}", nil)
+    | some (text, seen) -> (
+      text,
+      list.zip (cons (seen, nil)) (list.filter (is_port number) known)
+    )
+
+let is_port : u32 -> ref port -> bool :=
+  | number p -> decide_bool (p.number = number)
+
+let told :
+  u32 -> ref (list port) -> ref (list port) -> ref (list process) ->
+    option (string, ask.answer) / alloc, async, diverge, fail oom, net, state :=
+  | _ nil _ _ -> none
+  | number (cons (p, _)) all processes when p.number = number -> (
+    let seen := page_of p;
+    let text := detail.shown all processes p (ref seen);
+    some (text, seen)
+  )
+  | number (cons (_, rest)) all processes -> told number rest all processes
+
+// What each port has answered, now or when it was asked before. All that have to be asked
+// are asked at the same time. Each has its own limit, so the slowest one decides.
+// Halves keep the calls shallow: one task within another for each port fills the stack
+// from some 50 ports on.
+let answers_of :
+  u32 -> u32 -> ref (list memory.entry) -> ref (list port) ->
+    list ask.answer / alloc, async, diverge, fail oom, net, state :=
+  | from stop before known when from + 1 < stop -> (
+    let middle := from + ((stop - from) >> 1);
+    let first  := future (answers_of from   middle before known);
+    let later  := future (answers_of middle stop   before known);
+    let (left, right) := (join (first, later)).await;
+    list.append right left
+  )
+  | from _ before known -> answer_at from before known
+
+let answer_at :
+  u32 -> ref (list memory.entry) -> ref (list port) ->
+    list ask.answer / alloc, async, diverge, fail oom, net, state :=
+  | _ _ nil -> nil
+  | 0 before (cons (p, _))    -> (
+    match memory.answer_of p before with
+      | some known -> cons (known, nil)
+      | none       -> cons (page_of p, nil)
+  )
+  | n before (cons (_, rest)) -> answer_at (n - 1) before rest
+
+let page_of : ref port -> ask.answer / alloc, async, diverge, fail oom, net, state :=
+  | p -> match ports.way p with
+    | none     -> ask.without "not asked" ""
+    | some way -> ask.page way p.number
