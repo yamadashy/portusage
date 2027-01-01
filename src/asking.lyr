@@ -1,0 +1,58 @@
+// Which ports are asked, and what each has answered. The way to ask one comes from outside
+// as a function: the row of these types has no net, so nothing here reaches a server on
+// its own, and a test gives answers that are written down.
+let env.core.(
+  arith.(div),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  task.(async, future, join),
+)
+let env.std.(list, list.(cons, list, nil))
+let env.(ask, ask.(answer, loopback), memory, ports, ports.(port))
+
+// What each port has answered, now or when it was asked before. All that have to be asked
+// are asked at the same time. Each has its own limit, so the slowest one decides.
+let {pub} all :
+  (loopback -> u32 -> answer / (alloc, async, diverge, fail oom, state, e)) ->
+    ref (list memory.entry) -> ref (list port) ->
+    list answer / alloc, async, diverge, fail oom, state, e :=
+  | page before known -> between page 0 (list.size known) before known
+
+// Halves around one port keep the calls shallow: one task within another for each port
+// fills the stack from some 50 ports on.
+let between :
+  (loopback -> u32 -> answer / (alloc, async, diverge, fail oom, state, e)) -> u32 ->
+    u32 -> ref (list memory.entry) -> ref (list port) ->
+    list answer / alloc, async, diverge, fail oom, state, e :=
+  | page from stop before known when from < stop -> (
+    let middle := from + div (stop - from) 2;
+    let first  := future (between page from middle before known);
+    let own    := future (nth page middle before known);
+    let later  := future (between page (middle + 1) stop before known);
+    let (left, one, right) := (join (first, own, later)).await;
+    list.append (list.append right one) left
+  )
+  | _ _ _ _ _ -> nil
+
+let nth :
+  (loopback -> u32 -> answer / (alloc, async, diverge, fail oom, state, e)) -> u32 ->
+    ref (list memory.entry) -> ref (list port) ->
+    list answer / alloc, async, diverge, fail oom, state, e :=
+  | _ _ _ nil -> nil
+  | page 0 before (cons (p, _))    -> (
+    match memory.answer_of p before with
+      | some known -> cons (known, nil)
+      | none       -> cons (one page p, nil)
+  )
+  | page n before (cons (_, rest)) -> nth page (n - 1) before rest
+
+// What a port answers now, whatever it has answered before.
+let {pub} one :
+  (loopback -> u32 -> answer / (alloc, async, diverge, fail oom, state, e)) ->
+    ref port -> answer / alloc, async, diverge, fail oom, state, e :=
+  | page p -> match ports.way p with
+    | none     -> ask.without "not asked" ""
+    | some way -> page way p.number

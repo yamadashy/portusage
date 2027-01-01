@@ -80,7 +80,7 @@ let all_checks :
     overview top base;
     terminals top base;
     details top base;
-    after_new_start top base;
+    homes_and_files top base;
     let _ := fs.write_text "${top}/all_done" "";
     ()
   )
@@ -911,160 +911,51 @@ let byte : u32 -> bytes -> u8 :=
   | at data when at < slice.len data -> data[at]
   | _ _ -> 0
 
-// From here on: the file of answers, when a server starts again or the file is damaged.
+// From here on: the file of answers when it or its folder is damaged. What counts as an
+// answer is in test/parts.lyr, and when a server is asked again in test/asking.lyr.
 
-// The same ports after a new start of 51, which makes farm the newest project.
-let ports_later : str := """
-  🌐 Open in Browser:
-  ───────────────────
-    http://localhost:41051  Garden plan  farm  Ns
-    http://localhost:41052  gallery  farm  Ns
-    http://localhost:41059  Garden plan  farm  Ns
-    http://localhost:41001  Garden plan  shop  Ns
-    http://localhost:41002  Garden plan  shop  Ns
-    http://localhost:41003  Garden plan  shop  Ns  LAN
-    http://localhost:41004  Garden plan  shop  Ns  LAN
-    http://localhost:41005  Garden plan  shop  Ns
-    http://localhost:41006  web  shop  Ns
-    http://localhost:41007  Slow page  shop  Ns
-    http://localhost:41008  web  shop  Ns
-    http://localhost:41009  Two reads  shop  Ns
-    http://localhost:41010  web  shop  Ns
-    http://localhost:41011  web  shop  Ns
-    http://localhost:41012  Please log in  shop  Ns
-    http://localhost:41013  Please log in  shop  Ns
-    http://localhost:41014  web  shop  Ns
-    http://localhost:41015  web  shop  Ns
-    http://localhost:41016  web  shop  Ns
-    http://localhost:41017  ared b  shop  Ns
-    http://localhost:41018  Garden plan  shop  Ns
-    http://localhost:41019  Garden plan  shop  Ns
-    http://localhost:41045  Garden plan  shop  Ns
-    http://localhost:41040  Garden plan  no project  Ns
-    http://localhost:41041  Garden plan  no project  Ns
-    http://localhost:41042  Garden plan  no project  Ns
-    http://localhost:41043  Garden plan  no project  Ns
-    http://localhost:41044  日本語のとても長い題名がここに入ります…  shop/cart  Ns
-    http://localhost:41046  Garden plan  loose  Ns
-    http://localhost:41047  Garden plan  庭 plan  Ns
-    http://localhost:41070  Garden plan  agents  Ns  by Claude
-    http://localhost:41049  Garden plan
-
-  📦 Running in Background:
-  ─────────────────────────
-    farm  Ns
-      41050  search  server.ts  ← mixed web, server
-      41053  server  server.ts
-      41054 LAN  web  index.js
-      worker.js  mail 41055  stock 41056 LAN  worker 41057, 41058
-
-    twin  Ns
-      41063  web  web.js
-      41064  web  web.js
-
-    mixed
-      41061  web  web.js  Ns
-      41062  web  web.js  Ns
-
-    shop  Ns
-      web.js  web 41020, 41021, 41022, 41023, 41024, 41025, 41026, 41027, 41028 LAN
-
-    agents  Ns
-      41071 LAN  two  two.js  by Codex
-      41072  hand  hand.js  ← nc
-      41073  orphan  orphan.js
-
-    fleet  Ns
-      41083  worker  worker.js  by Codex
-      41084  worker  worker.js  by Codex
-      worker.js  worker 41080, 41081, 41082  by Claude
-      worker.js  worker 41085, 41086, 41087
-
-  💻 Mac and Apps:
-  ────────────────
-  """
-
-let pages_later :
-  str :=
-  "01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 40 41 42 43 44 45 46 47 49 51 52 59 70 "
-
-let after_new_start :
+let homes_and_files :
   ref string -> ref string ->
     () / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, process :=
   | top base -> (
-    run_quietly (stopping top);
-    let _     := fs.remove_file "${top}/asked/${port_of base 51}";
-    let again := future (servers.run_one "${top}" "${base}" 51);
-    let rest  := future (later top base);
-    (race (again, rest)).await
-  )
-
-let stopping : ref string -> command / alloc, fail oom :=
-  | top ->
-    program "/usr/bin/pkill"
-      |> with_argument "-9"
-      |> with_argument "-f"
-      |> with_argument "${top}/bin/node vite.js"
-
-let later :
-  ref string -> ref string ->
-    () / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, process :=
-  | top base -> (
-    until_there "${top}/asked/${port_of base 51}";
-    still top base "after a new start of a server" "${top}/home";
-    check top "asks a server again after its new start" (asked top base 51) "/ ";
-    check top "forgets the old process" (kept "\tpage\t" top base) "${pages_later}";
-    damages top base;
+    damaged top base;
     homes top base;
     crowd top base
   )
 
-// Whether a run says the same, whatever is wrong with its home.
+// Whether a run says the same, whatever is wrong with its home. ps reads the clock for
+// each process, so now and then a second passes in the middle of its list, and servers of
+// one age get two. So a run that says something else gets one more try.
 let still :
   ref string -> ref string -> str -> string ->
     () / alloc, async, diverge, fail oom, fs.write, io, process :=
   | top base title home -> (
-    let output := plain top base home;
-    check top "shows all ports ${title}" (
-      mine base (string.view output)
-    ) "${ports_later}"
+    let first := own_ports top base "${home}";
+    let found := match text.equal (string.view first) all_ports with
+      | true  -> first
+      | false -> own_ports top base home;
+    check top "shows all ports ${title}" found "${all_ports}"
   )
 
-let damages :
+let own_ports :
+  ref string -> ref string -> string ->
+    string / alloc, async, diverge, fail oom, process :=
+  | top base home -> (
+    let output := plain top base home;
+    mine base (string.view output)
+  )
+
+let damaged :
   ref string -> ref string ->
     () / alloc, async, diverge, fail oom, fs.read, fs.write, io, process :=
   | top base -> (
-    let whole := answers top;
-    let _     := fs.write (file_of top) (bytes "\xff\xfe\x00\t\t\n\n9\t9");
-    mended top base "with a file that is no text";
-    let _ := fs.write_text (file_of top) (cut_in_title (string.view whole));
-    mended top base "with a title that was cut";
-    let _ := fs.write_text (file_of top) (planted (string.view whole));
-    mended top base "with an escape in a title"
+    let _ := fs.write (file_of top) (bytes "\xff\xfe\x00\t\t\n\n9\t9");
+    still top base "with a file that is no text" "${top}/home";
+    check top "writes a good file after that" (kept "\tpage\t" top base) "${pages}"
   )
 
 let file_of : ref string -> string / alloc, fail oom :=
   | top -> "${top}/home/Library/Caches/portusage/answers"
-
-let cut_in_title : str -> string / alloc, fail oom :=
-  | whole -> match text.cut_last "den plan" whole with
-    | some (front, _) -> "${front}"
-    | none            -> ""
-
-let planted : str -> string / alloc, fail oom :=
-  | whole -> text.replace "\tGarden plan" "\tGarden \u{1b}]0;x\u{7}plan" whole
-
-let mended :
-  ref string -> ref string -> str ->
-    () / alloc, async, diverge, fail oom, fs.read, fs.write, io, process :=
-  | top base title -> (
-    still top base title "${top}/home";
-    let all := answers top;
-    check
-      top "writes a good file ${title}"
-      "${kept "\tpage\t" top base}${yes (text.has "\u{1b}" (string.view all))}"
-      "${pages_later}no"
-  )
 
 let homes :
   ref string -> ref string ->

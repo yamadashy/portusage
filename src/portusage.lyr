@@ -20,7 +20,7 @@ let env.std.(
   num.u32, option, text,
 )
 let env.(
-  ask,
+  ask, asking,
   command.(process),
   detail, groups, memory, ports,
   ports.(port),
@@ -129,7 +129,7 @@ let seen_at :
       / alloc, async, diverge, fail oom, net, process, state :=
   | 0 _ nil _ -> ("No TCP port is listening.\n", nil)
   | 0 before known processes -> (
-    let answers := answers_of 0 (list.size (ref known)) before (ref known);
+    let answers := asking.all ask.page before (ref known);
     let seen    := list.zip answers known;
     let colors  := run.colors ();
     let columns := run.columns () |> option.or_value groups.widest;
@@ -150,41 +150,8 @@ let told :
     option (string, ask.answer) / alloc, async, diverge, fail oom, net, state :=
   | _ nil _ _ -> none
   | number (cons (p, _)) all processes when p.number = number -> (
-    let seen := page_of p;
+    let seen := asking.one ask.page p;
     let text := detail.shown all processes p (ref seen);
     some (text, seen)
   )
   | number (cons (_, rest)) all processes -> told number rest all processes
-
-// What each port has answered, now or when it was asked before. All that have to be asked
-// are asked at the same time. Each has its own limit, so the slowest one decides.
-// Halves around one port keep the calls shallow: one task within another for each port
-// fills the stack from some 50 ports on.
-let answers_of :
-  u32 -> u32 -> ref (list memory.entry) -> ref (list port) ->
-    list ask.answer / alloc, async, diverge, fail oom, net, state :=
-  | from stop before known when from < stop -> (
-    let middle := from + div (stop - from) 2;
-    let first  := future (answers_of from middle before known);
-    let own    := future (answer_at middle before known);
-    let later  := future (answers_of (middle + 1) stop before known);
-    let (left, one, right) := (join (first, own, later)).await;
-    list.append (list.append right one) left
-  )
-  | _ _ _ _ -> nil
-
-let answer_at :
-  u32 -> ref (list memory.entry) -> ref (list port) ->
-    list ask.answer / alloc, async, diverge, fail oom, net, state :=
-  | _ _ nil -> nil
-  | 0 before (cons (p, _))    -> (
-    match memory.answer_of p before with
-      | some known -> cons (known, nil)
-      | none       -> cons (page_of p, nil)
-  )
-  | n before (cons (_, rest)) -> answer_at (n - 1) before rest
-
-let page_of : ref port -> ask.answer / alloc, async, diverge, fail oom, net, state :=
-  | p -> match ports.way p with
-    | none     -> ask.without "not asked" ""
-    | some way -> ask.page way p.number
