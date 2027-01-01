@@ -448,7 +448,7 @@ let look_at :
     ) "yes"
   )
 
-let yes : bool -> string :=
+let yes : bool -> string / alloc, fail oom :=
   | true  -> "yes"
   | false -> "no"
 

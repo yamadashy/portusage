@@ -132,7 +132,7 @@ let judged : u32 -> u32 -> bytes -> string -> reply / alloc, fail oom, state :=
   )
 
 // Without a type an answer counts as HTML if it has a title.
-let titled : content -> string -> string -> reply :=
+let titled : content -> string -> string -> reply / alloc, fail oom :=
   | unnamed "" server -> no_page "no page (no type)" server true
   | _ title server    ->
     reply (page := true, title := title, said := "", server := server, http := true)
