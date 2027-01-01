@@ -444,7 +444,7 @@ let remembered :=
       expect (recalled "") "asks"
   )
 
-let page : string -> ask.answer :=
+let page : string -> ask.answer / alloc, fail oom :=
   | name ->
     ask.answer (page := true, title := name, said := "", server := "", scheme := "http")
 

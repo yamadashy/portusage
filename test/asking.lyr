@@ -96,7 +96,7 @@ let server : ask.loopback -> u32 -> ask.answer / alloc, fail oom :=
   | _ 3003 -> said true  "shop" ""
   | _ _    -> said false ""     "no page (404)"
 
-let said : bool -> string -> string -> ask.answer :=
+let said : bool -> string -> string -> ask.answer / alloc, fail oom :=
   | page title words ->
     ask.answer (
       page   := page,

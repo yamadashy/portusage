@@ -23,7 +23,7 @@ let {pub} loopback := (
   | six
 )
 
-let address : loopback -> string :=
+let address : loopback -> string / alloc, fail oom :=
   | four -> "127.0.0.1"
   | six  -> "::1"
 
@@ -99,7 +99,7 @@ let {pub} without : string -> string -> answer :=
     answer (page := false, title := "", said := words, server := "", scheme := scheme)
 
 // An answer whose head has not ended is none.
-let read : reply.reply -> answer :=
+let read : reply.reply -> answer / alloc, fail oom :=
   | r -> match (r.http, r.page, string.view r.said) with
     | (false, _, _)  -> without r.said ""
     | (_, false, "") -> without "no answer" "http"

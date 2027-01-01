@@ -283,7 +283,7 @@ let user_of :
         | none   -> "unknown"
   )
 
-let stranger : str -> str -> string :=
+let stranger : str -> str -> string / alloc, fail oom :=
   | near far -> match same_host near far ∨ loops (host_of far) with
     | true  -> "unknown"
     | false -> "other device"
