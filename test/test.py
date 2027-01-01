@@ -202,22 +202,36 @@ def facts_of(output):
     return {"what": lines[0].split("  ", 1)[1], **{line[2:15].strip(): line[15:] for line in lines[2:]}}
 
 
-def blocks_of(output):
-    """The lines of each group behind its title, without ages, with two blanks for every gap."""
+def sections_of(output):
+    """The lines of each section below its rule, and the lines behind the last one."""
     found = {}
-    for part in output.split("\n\n"):
-        title, *lines = part.strip("\n").split("\n")
+    for title, _, body in re.findall(r"^(\S+ [^\n]*:)\n(─+)\n(.*?\n)\n(?=\S|\Z)", output, re.M | re.S):
+        found[title] = body
+    return found, output.split("\n\n")[-1].splitlines()
+
+
+def blocks_of(output):
+    """The lines of each project behind its title, without ages, with two blanks for every gap."""
+    found = {}
+    for part in sections_of(output)[0].get(BACKGROUND, "").strip("\n").split("\n\n"):
+        title, *lines = part.split("\n")
         lines = [re.sub(r"(?<=\S)   *", "  ", re.sub(r" +\d+[smhd]$", "", line)) for line in lines]
-        found[re.sub(r" +\d+[smhd]$", "", title)] = lines
+        found[re.sub(r" +\d+[smhd]$", "", title).strip()] = lines
     return found
+
+
+def pages_of(output):
+    """The cells of each page by its port: title, project, age and marks."""
+    lines = sections_of(output)[0].get(OPEN, "").splitlines()
+    return {int(line.split()[0].rsplit(":", 1)[1]): re.split("  +", line.strip())[1:] for line in lines}
 
 
 def wide(line):
     return sum(1 + (unicodedata.east_asian_width(c) in "WF") for c in line)
 
 
-SEQUENCE = re.compile(r"\x1b\[(?:0|1|2|32|33|34|35|4;32)m|\x1b\]8;;(?:http://localhost:\d+/)?\x1b\\")
-APPS = "Mac and apps (not your projects)"
+SEQUENCE = re.compile(r"\x1b\[(?:0|1|2|33|34|35|4;34)m|\x1b\]8;;(?:http://localhost:\d+/)?\x1b\\")
+OPEN, BACKGROUND, APPS = "🌐 Open in Browser:", "📦 Running in Background:", "💻 Mac and Apps:"
 AGE = re.compile(r" *\b\d+s\b")
 
 
@@ -319,11 +333,11 @@ def main(program):
         paged, placed, named = [{ports_of(child)[0]: (child.pid, *wanted) for child, wanted in group} for group in (paged, placed, named)]
         long, *used = [ports_of(child)[0] for child in (long, *used)]
         two, many = ports_of(two), ports_of(many)
-        mixed = [start("normal", f"{top}/mixed")]
+        mixed = [start("json", f"{top}/mixed")]
         time.sleep(1.1)
-        mixed += [start("normal", f"{top}/mixed", more=["--call", str(vite[1])])]
+        mixed += [start("json", f"{top}/mixed", more=["--call", str(search[1])])]
         time.sleep(2.05 - time.time() % 1)
-        pair = [start("normal", f"{top}/twin"), start("normal", f"{top}/twin")]
+        pair = [start("json", f"{top}/twin"), start("json", f"{top}/twin")]
         mixed, pair = [[ports_of(child)[0] for child in group] for group in (mixed, pair)]
         farmed = [port for _, port in (search, vite, gallery, server, index, *worker, worker_page)]
         mine = [*paged, *placed, *named, long, *two, *used, *pair, *mixed, *farmed, one, two_by, hand, orphan, *by_claude, *by_codex, *by_hand]
@@ -337,44 +351,51 @@ def main(program):
         check("status", status, 0)
         check("within 3 seconds", took < 3, True)
         print(f"     {took:.2f} s")
-        blocks = blocks_of(output)
-        pages_in = sorted([(vite[1], "Garden plan  vite.js  ← mixed Garden plan, web"), (worker_page[1], "Garden plan  worker.py ready"), (gallery[1], "gallery")])
-        others = sorted([(search[1], "", "search  server.ts  ← server"), (server[1], "", "server  server.ts"), (index[1], " LAN", "web  index.js")])
+        blocks, pages_in, (parts, last) = blocks_of(output), pages_of(output), sections_of(output)
+        check("sections", list(parts), [OPEN, BACKGROUND, APPS])
+        check("a rule as wide as its title", [wide(rule) for rule in re.findall("^─+$", output, re.M)], [wide(title) for title in parts])
+        no_age = lambda cells: [cell for cell in cells if not re.fullmatch(r"\d+s", cell)]
+        check("pages of a project", [no_age(pages_in[port]) for port in (vite[1], worker_page[1], gallery[1])], [["Garden plan", "farm"], ["Garden plan", "farm"], ["gallery", "farm"]])
+        check("with their age", [len(cells) - len(no_age(cells)) for cells in pages_in.values()], [1] * len(pages_in))
+        others = sorted([(search[1], "", f"search  server.ts  ← mixed {own[:-3]}, server"), (server[1], "", "server  server.ts"), (index[1], " LAN", "web  index.js")])
         got = blocks["farm"]
-        check("pages first", [re.sub("mixed Gar.*", "mixed", line) for line in got[:3]],
-              [re.sub("mixed Gar.*", "mixed", f"  ● {port}  {rest}") for port, rest in pages_in])
-        check("then the others", got[3:6], [f"    {port}{lan}  {rest}" for port, lan, rest in others])
-        extra = sorted(int(port) for port in re.findall(r"\d{4,5}", got[6]))
+        check("the other ports", got[:3], [f"    {port}{lan}  {rest}" for port, lan, rest in others])
+        extra = sorted(int(port) for port in re.findall(r"\d{4,5}", got[3]))
         entries = {"mail": [worker[0][1]], "stock": [worker[1][1]], "worker": [port for port in extra if port not in (worker[0][1], worker[1][1])]}
-        plain_fold = re.sub(r" \d+s\b", "", got[6])
+        plain_fold = re.sub(r" \d+s\b", "", got[3])
         check("folded", (len(got), len(entries["worker"]), sorted(plain_fold.strip().split("  ")[1:]), plain_fold.split()[0]),
-              (7, 2, sorted([f"mail {worker[0][1]}", f"stock {worker[1][1]} LAN", "worker {}, {}".format(*entries["worker"])]), "worker.py"))
-        check("one age in the title", [re.search(rf"^{name} +\d+s$", output, re.M) is not None for name in ("twin", "mixed")], [True, False])
-        check("or one in each row", [len(re.findall(rf"^  ● {port} .*  \d+s$", output, re.M)) for port in (*pair, *mixed)], [0, 0, 1, 1])
+              (4, 2, sorted([f"mail {worker[0][1]}", f"stock {worker[1][1]} LAN", "worker {}, {}".format(*entries["worker"])]), "worker.py"))
+        check("one age in the title", [re.search(rf"^  {name}  \d+s$", output, re.M) is not None for name in ("twin", "mixed")], [True, False])
+        check("or one in each row", [len(re.findall(rf"^    {port} .*  \d+s$", output, re.M)) for port in (*pair, *mixed)], [0, 0, 1, 1])
         order = [title for title in blocks if title in ("twin", "mixed", "farm")]
         check("newest first", order, ["twin", "mixed", "farm"])
-        rows = {int(row[2]): row for row in re.finditer(r"^  (●| ) (\d+)(?:  ?(LAN))? *(.*)$", output, re.M)}
+        found = list(dict.fromkeys(cells[1] for cells in pages_in.values() if cells[1] in blocks))
+        check("pages in the same order", found, [title for title in blocks if title in found])
+        check("a project with nothing but pages", [name in blocks for name in ("loose", "shop/cart", "庭 plan")], [False] * 3)
+        rows = {int(row[1]) for row in re.finditer(r"^    (\d+) .*$", output, re.M)}
         flat = {int(port) for port in re.findall(r"\b\d{4,5}\b", output)}
         check("no port is missing", [port for port in mine if port not in flat], [])
+        check("no port is there twice", [port for port in mine if len(re.findall(rf"\b{port}\b", output)) != 1], [])
         label = lambda title: title if len(title) <= 40 else title[:39].rstrip()
         for port, (_, mode, page) in paged.items():
             is_page = "(" not in page and page[:2] != "no"
             title = page if page != "a page without a title" else own[:-3]
-            check(mode + " in the overview", (port in rows and rows[port][1] == "●", port in rows and rows[port][4].startswith(label(title))), (is_page, is_page))
-            check(mode + " is open", bool(re.search(rf"\b{port} +LAN", output)), mode[-4:] in ("@all", "dual"))
-        words_out = [word for word in ("404", "503", "302", "JSON", "not web", "no answer", "unknown", "other device") if re.search(rf"\b{word}\b(?! *[●\d])", re.sub(r"\d{5}", "", "\n".join(blocks["farm"] + blocks["shop"])))]
+            check(mode + " in the overview", (port in pages_in, pages_in.get(port, [""])[0].startswith(label(title))), (is_page, is_page))
+            marked = "LAN" in pages_in[port] if is_page else bool(re.search(rf"\b{port} +LAN", output))
+            check(mode + " is open", marked, mode[-4:] in ("@all", "dual"))
+        words_out = [word for word in ("404", "503", "302", "JSON", "not web", "no answer", "unknown", "other device") if re.search(rf"\b{word}\b(?! *\d)", re.sub(r"\d{5}", "", "\n".join(blocks["farm"] + blocks["shop"])))]
         check("nothing about the ports without a page", words_out, [])
-        check("japanese title is cut", (rows[long][4].split("  ")[0][-1], wide(rows[long][4].split("  ")[0]) <= 40), ("…", True))
+        check("japanese title is cut", (pages_in[long][0][-1], wide(pages_in[long][0]) <= 40), ("…", True))
         check("a user that does not listen", all(f"← {own[:-3]}" in output or port not in rows for port in used), True)
-        check("last line", output.splitlines()[-1], "● opens in a browser    LAN open to other devices    by Claude/Codex started by that agent")
+        check("last line", output.splitlines()[-1], "LAN open to other devices    by Claude/Codex started by that agent")
         got = [re.sub(r" \d+s\b", "", line) for line in blocks["agents"]]
-        check("agents", got, [f"  ● {one}  Garden plan  one.py  ← two  by Claude",
-                              *[line for _, line in sorted([(two_by, f"    {two_by} LAN  two  two.py  by Codex"), (hand, f"    {hand}  hand  hand.py"), (orphan, f"    {orphan}  orphan  orphan.py")])]])
+        check("a page of an agent", no_age(pages_in[one]), ["Garden plan", "agents", "by Claude"])
+        check("agents", got, [line for _, line in sorted([(two_by, f"    {two_by} LAN  two  two.py  by Codex"), (hand, f"    {hand}  hand  hand.py"), (orphan, f"    {orphan}  orphan  orphan.py")])])
         got = [re.sub(r" \d+s\b", "", line) for line in blocks["fleet"]]
         fold = lambda ports: f"    worker.py  worker {', '.join(map(str, sorted(ports)))}"
         check("a line for each mark", got, [*[f"    {port}  worker  worker.py  by Codex" for port in sorted(by_codex)],
                                             *[line for _, line in sorted([(min(by_claude), fold(by_claude) + "  by Claude"), (min(by_hand), fold(by_hand))])]])
-        check("no mark at the apps", re.findall("by (?:Claude|Codex)$", "\n".join(blocks[APPS]), re.M), [])
+        check("no mark at the apps", re.findall("by (?:Claude|Codex)$", parts[APPS], re.M), [])
 
         text = open(kept).read()
         check("only the user can read it", [oct(os.stat(path).st_mode & 0o777) for path in (kept, os.path.dirname(kept))], ["0o600", "0o700"])
@@ -394,23 +415,26 @@ def main(program):
         check("one without a page while it is young", len(asked(search[1])), 8)
         for columns, seen in zip((60, 80, 100, 140), shown):
             bare = SEQUENCE.sub("", seen)
+            check(f"{columns} columns cut no address", [port for port in pages_in if not re.search(rf"^  http://localhost:{port}( |$)", bare, re.M)], [])
             check(f"{columns} columns", (max(map(wide, bare.splitlines())) <= min(columns, 100), "\x1b" in bare, "server.ts" in bare, "← " in bare),
-                  (True, False, columns > 60, True))
+                  (True, False, True, True))
         same = AGE.sub("", output)
         check("the same in a terminal", AGE.sub("", SEQUENCE.sub("", shown[2])) == same, True)
         check("plain", [("\x1b" in text, AGE.sub("", text) == same) for text in shown[4:6]], [(False, True)] * 2)
-        check("the title of the other programs", [output.splitlines().count(APPS), shown[2].count(f"\n\x1b[2m{APPS}\x1b[0m\n")], [1, 1])
+        check("the title of the other programs", [output.splitlines().count(APPS), shown[2].count(f"\n\x1b[1m{APPS}\x1b[0m\n\x1b[2m{'─' * wide(APPS)}\x1b[0m\n")], [1, 1])
         check("an empty NO_COLOR", "\x1b" in shown[6], True)
-        check("link", f"\x1b]8;;http://localhost:{vite[1]}/\x1b\\\x1b[4;32mGarden plan\x1b[0m\x1b]8;;\x1b\\" in shown[2], True)
-        check("links lead to pages", {int(port) for port in re.findall(r"localhost:(\d+)/", shown[2])} & set(mine) == {port for port in rows if rows[port][1] == "●" and port in mine}, True)
+        check("link", f"\x1b]8;;http://localhost:{vite[1]}/\x1b\\\x1b[4;34mhttp://localhost:{vite[1]}\x1b[0m\x1b]8;;\x1b\\" in shown[2], True)
+        check("links lead to pages", {int(port) for port in re.findall(r"localhost:(\d+)/", shown[2])} & set(mine) == set(pages_in) & set(mine), True)
 
         # A terminal without a size says 0.
         for columns in (0, 5, 39):
             narrow, status, _ = run(program, mine, home=home, columns=columns)
             bare = SEQUENCE.sub("", narrow)
-            check(f"{columns} columns count as unknown", (status, "oom" in narrow, [line for line in bare.splitlines() if line.startswith("●")], max(map(wide, bare.splitlines())) <= 100),
+            check(f"{columns} columns count as unknown", (status, "oom" in narrow, [line for line in bare.splitlines() if line.startswith("LAN open")], max(map(wide, bare.splitlines())) <= 100),
                   (0, False, [output.splitlines()[-1]], True))
-        check("40 columns are not", max(map(wide, SEQUENCE.sub("", run(program, mine, home=home, columns=40)[0]).splitlines())) <= 40, True)
+        bare = SEQUENCE.sub("", run(program, mine, home=home, columns=40)[0])
+        check("40 columns are not", max(map(wide, bare.splitlines())) <= 40, True)
+        check("nor do they cut an address", [port for port in pages_in if not re.search(rf"^  http://localhost:{port}$", bare, re.M)], [])
 
         # One port in detail asks again.
         with ThreadPoolExecutor(6) as pool:
@@ -424,7 +448,7 @@ def main(program):
             check(mode + " scope", facts[port]["scope"], "network" if mode[-4:] in ("@all", "dual") else "this Mac")
         for port, (_, folder, project, branch) in placed.items():
             check(folder, (facts[port].get("project"), facts[port].get("branch")), (project, branch))
-            check(folder + " title", any(f" {port}" in line for line in blocks[project or "no project"]), True)
+            check(folder + " title", pages_in[port][1], project or "no project")
         for port, (_, case, what) in named.items():
             check(case, facts[port]["what"], what)
         check("one row for two addresses", facts[by_mode["normal@both"]]["listens at"].count(","), 1)
@@ -460,14 +484,14 @@ def main(program):
             return groups[0] == groups[1]
 
         # The others are kept as soon as they are 30 seconds old, which can happen meanwhile.
-        pages_of = lambda lines: {line for line in lines if "\tpage\t" in line}
+        kept_pages = lambda lines: {line for line in lines if "\tpage\t" in line}
         planted = whole.replace("page\tGarden plan", "page\tGarden \x1b]0;x\x07plan")
         for case, data in {"broken": b"\xff\xfe\x00\t\t\n\n9\t9", "cut in an outcome": whole[:whole.rindex("\tpage\t") + 3].encode(),
                            "cut in a title": whole[:whole.rindex("Garden plan") + 3].encode(), "without a title": whole.replace("page\tGarden", "page Garden").encode(),
                            "extra columns and unknown lines": ("last\tThu Dec 31 21:38:05 2026\nnonsense\n\n" + whole.replace("\n", "\tGarden plan\tmore\n") + "x\ty\tz\tpage\tno\n").encode(),
                            "planted": planted.encode()}.items():
             open(kept, "wb").write(data)
-            check(f"{case} memory", (like(run(program, mine, home=home)[0]), pages_of(open(kept)) == pages_of(whole.splitlines(True))), (True, True))
+            check(f"{case} memory", (like(run(program, mine, home=home)[0]), kept_pages(open(kept)) == kept_pages(whole.splitlines(True))), (True, True))
         open(kept + ".new", "w").write("left over")
         os.remove(kept)
         check("a file left over", [like(run(program, mine, home=home)[0]) for _ in range(2)] + os.listdir(os.path.dirname(kept)), [True, True, "answers"])

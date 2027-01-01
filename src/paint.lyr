@@ -15,11 +15,10 @@ let {pub} style := (
   | plain
   | bold
   | faint
-  | green
   | blue
   | yellow
   | purple
-  | page
+  | web
 )
 
 let {pub} on : bool -> style -> str -> string / alloc, fail oom :=
@@ -33,11 +32,10 @@ let code : style -> str :=
   | plain  -> ""
   | bold   -> "1"
   | faint  -> "2"
-  | green  -> "32"
   | blue   -> "34"
   | yellow -> "33"
   | purple -> "35"
-  | page   -> "4;32"
+  | web    -> "4;34"
 
 // A link to the page of a port. Its address has nothing in it but the number.
 let {pub} link : bool -> u32 -> string -> string / alloc, fail oom :=
@@ -63,6 +61,19 @@ let {pub} put : u32 -> str -> string -> line -> line / alloc, fail oom :=
     let from := u32.greatest column so_far.at;
     let gap  := text.repeat (from - so_far.at) " ";
     line (text := "${so_far.text}${gap}${word}", at := from + grapheme.columns bare)
+  )
+
+// The same for a word of one style.
+let {pub} word : bool -> style -> u32 -> str -> line -> line / alloc, fail oom :=
+  | colors style column bare so_far -> put column bare (on colors style bare) so_far
+
+// The same with one blank before it, unless it is the first one.
+let {pub} next : bool -> style -> str -> line -> line / alloc, fail oom :=
+  | colors style bare so_far -> (
+    let column := match so_far.at with
+      | 0 -> 0
+      | n -> n + 1;
+    word colors style column bare so_far
   )
 
 let {pub} ended : line -> string / alloc, fail oom :=

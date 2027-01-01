@@ -11,25 +11,20 @@ let env.core.(
 let env.std.(list, list.(cons, list, nil), num.u32, text)
 let env.(paint, paint.(line))
 
-// One piece that is never cut: how wide it is, and its text.
-let {pub} piece := (
-  wide : u32,
-  text : string,
-)
-
-// The pieces of one name, the last one first, since each new one comes to the front.
-let {pub} add : piece -> list piece -> list piece / alloc, fail oom :=
+// A piece is a line that is never cut. Those of one name have the last one first, since
+// each new one comes to the front.
+let {pub} add : line -> list line -> list line / alloc, fail oom :=
   | new nil -> cons (new, nil)
   | new (cons (last, before)) -> (
-    let wide := last.wide + 1;
-    let last := piece (wide := wide, text := "${last.text},");
+    let at   := last.at + 1;
+    let last := paint.line (text := "${last.text},", at := at);
     cons (new, cons (last, before))
   )
 
 // Put the pieces of one name on the line, or on a new one from the column indent on if
 // they fit there as a whole and not here. first says that nothing stands before them.
 let {pub} entry :
-  u32 -> u32 -> u32 -> bool -> list piece -> line -> line / alloc, fail oom :=
+  u32 -> u32 -> u32 -> bool -> list line -> line -> line / alloc, fail oom :=
   | columns indent gap first pieces so_far -> (
     let wide := list.look with_width 0 (ref pieces);
     let from := match first with
@@ -44,13 +39,13 @@ let {pub} entry :
     all columns (indent + 2) ordered line
   )
 
-let with_width : u32 -> ref piece -> u32 :=
-  | 0 p      -> p.wide
-  | so_far p -> so_far + 1 + p.wide
+let with_width : u32 -> ref line -> u32 :=
+  | 0 p      -> p.at
+  | so_far p -> so_far + 1 + p.at
 
-let first_width : ref (list piece) -> u32 :=
+let first_width : ref (list line) -> u32 :=
   | nil           -> 0
-  | (cons (p, _)) -> p.wide
+  | (cons (p, _)) -> p.at
 
 let spaced : u32 -> line -> line / alloc, fail oom :=
   | from so_far -> (
@@ -64,15 +59,15 @@ let below : u32 -> line -> line / alloc, fail oom :=
     paint.line (text := "${so_far.text}\n${gap}", at := indent)
   )
 
-let all : u32 -> u32 -> list piece -> line -> line / alloc, fail oom :=
+let all : u32 -> u32 -> list line -> line -> line / alloc, fail oom :=
   | _ _ nil so_far -> so_far
   | columns indent (cons (p, rest)) so_far ->
     list.fold (with_piece columns indent) (behind so_far p) rest
 
-let with_piece : u32 -> u32 -> line -> piece -> line / alloc, fail oom :=
-  | columns indent so_far p when so_far.at + 1 + p.wide ≤ columns ->
+let with_piece : u32 -> u32 -> line -> line -> line / alloc, fail oom :=
+  | columns indent so_far p when so_far.at + 1 + p.at ≤ columns ->
     behind (spaced (so_far.at + 1) so_far) p
   | _ indent so_far p -> behind (below indent so_far) p
 
-let behind : line -> piece -> line / alloc, fail oom :=
-  | so_far p -> paint.line (text := "${so_far.text}${p.text}", at := so_far.at + p.wide)
+let behind : line -> line -> line / alloc, fail oom :=
+  | so_far p -> paint.line (text := "${so_far.text}${p.text}", at := so_far.at + p.at)

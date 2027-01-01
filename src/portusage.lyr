@@ -30,8 +30,9 @@ let help : str := """
   portusage        what runs on each listening TCP port of this Mac, by project
   portusage 3000   all that is known about one port, which is asked again
 
-  A row has the port, the title of its page or the name of its script, the script, and
-  behind the arrow who is connected at this moment. The age is that of the process.
+  The first section has the pages that open in a browser, the second one the other ports
+  of your projects, and the last one those of all other programs. Behind the arrow stands
+  who is connected at this moment. The age is that of the process.
 
   A server gets one request for its page after its start. The answer is remembered in
   ~/Library/Caches/portusage/.

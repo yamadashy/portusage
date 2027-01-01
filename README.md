@@ -1,28 +1,37 @@
 # portusage
 
-Shows what runs on each listening TCP port of your Mac, grouped by project.
+Shows what runs on each listening TCP port of your Mac: the pages that you can open, the other ports of your projects, and the rest.
 
 ```text
 $ portusage
 
-shop/fix-cart                                              18m
-  ● 3000       Cart - Shop           vite.js      ← Google Chrome
-    3001  LAN  api                   server.ts    ← Cart - Shop
-    3002       search                server.ts   by Claude
+🌐 Open in Browser:
+───────────────────
+  http://localhost:3000   Cart - Shop   shop/fix-cart  18m
+  http://localhost:8090   Music Box     LAN
 
-shop                                                        3d
+📦 Running in Background:
+─────────────────────────
+  shop/fix-cart  18m
+    3001  LAN  api          server.ts  ← Cart - Shop
+    3002       search       server.ts  by Claude
+
+  shop  3d
     worker.ts  mail 4710  print 4711  stock 4712 LAN   by Codex
 
-Mac and apps (not your projects)
-    Music Box ●8090 LAN, 8091   notes 6001
+💻 Mac and Apps:
+────────────────
+  Notes 6001   Music Box 8091
 
-● opens in a browser    LAN open to other devices    by Claude/Codex started by that agent
+LAN open to other devices    by Claude/Codex started by that agent
 ```
 
-- **●** opens in a browser. In a terminal, the name is a link.
+- **Open in Browser** has every port with a page. In a terminal, the address is a link.
+- **Running in Background** has the other ports of your projects.
+- **Mac and Apps** has the ports of all other programs.
 - **LAN** accepts connections from other devices, unless a firewall blocks them.
 - **by Claude** / **by Codex**: started by Claude Code or Codex. The mark is missing if the program that started the server has ended.
-- **←** shows what is connected right now.
+- **←** shows what is connected right now. For a page, `portusage 3000` says it.
 
 ## Requirements
 
