@@ -68,7 +68,7 @@ let {pub} page :
       | _ -> behind_redirect how (vec.view data)
   )
 
-let judged : ending -> bytes -> answer / alloc, diverge, fail oom, state :=
+let judged : ending -> bytes -> answer / alloc, fail oom, state :=
   | refused _ -> without "no answer" ""
   | closed _  -> without "not web"   ""
   | secure _  -> without "no page (asks for https)" "https"
@@ -77,7 +77,7 @@ let judged : ending -> bytes -> answer / alloc, diverge, fail oom, state :=
   | _ data -> read (reply.of data)
 
 // A server that sends the reader on has a page, even if its answer comes too late.
-let behind_redirect : ending -> bytes -> answer / alloc, diverge, fail oom, state :=
+let behind_redirect : ending -> bytes -> answer / alloc, fail oom, state :=
   | said data -> read (reply.of data)
   | late data -> (
     let r := reply.of data;
@@ -159,14 +159,16 @@ let told :
     ending / alloc, async, diverge, fail oom, net, state :=
   | asked data peer -> (
     let _ := tcp.write peer (str.bytes (string.view asked));
-    heard 0 data peer
+    heard reply.most 0 data peer
   )
 
-// Read until the answer is complete, the title is there or the other side has closed.
+// Read until the answer is complete, the title is there or the other side has closed. left
+// counts bytes, of which each round takes one or more. It shows that the loop ends.
 let heard :
-  u32 -> mut (vec u8) -> ref tcp.stream ->
-    ending / alloc, async, diverge, fail oom, net, state :=
-  | goal data peer -> (
+  u32 -> u32 -> mut (vec u8) -> ref tcp.stream ->
+    ending / alloc, async, fail oom, net, state :=
+  | 0 _ _ _ -> said
+  | left goal data peer -> (
     let from := vec.len data;
     match tcp.read_into peer 16384 data with
       | ok n when 0 < n -> (
@@ -175,19 +177,19 @@ let heard :
           | true  -> said
           | false -> match ended from (vec.view data) with
             | true  -> said
-            | false -> heard next data peer
+            | false -> heard (left - 1) next data peer
       )
       | _ when vec.len data = 0 -> closed
       | _                       -> said
   )
 
-let aim : u32 -> bytes -> u32 / diverge :=
+let aim : u32 -> bytes -> u32 :=
   | 0 data -> reply.worth data
   | goal _ -> goal
 
 // Look for the end of a title in the new bytes alone, with a few before them since a
 // read can cut it. So a server that sends single bytes cannot keep the others waiting.
-let ended : u32 -> bytes -> bool / diverge :=
+let ended : u32 -> bytes -> bool :=
   | from data -> (
     let start := match 8 < from with
       | true  -> from - 8

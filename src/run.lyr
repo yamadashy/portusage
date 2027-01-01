@@ -4,7 +4,7 @@
 // Of the environment it takes two variables of this program itself: HOME and NO_COLOR.
 let env.core.(
   bool.(bool, false, true),
-  effect.(diverge, fail, state),
+  effect.(fail, state),
   failure.(oom),
   mem.(alloc, ref),
   num.(u32),
@@ -60,7 +60,7 @@ let size : () -> command / alloc, fail oom :=
 let {pub} snapshot :
   () ->
     result (list lsof.socket, list lsof.link, list command.process) string
-      / alloc, async, diverge, fail oom, fs.read, process, state :=
+      / alloc, async, fail oom, fs.read, process, state :=
   | () -> (
     let first  := future (text_of_ps   ());
     let second := future (text_of_lsof ());

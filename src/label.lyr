@@ -2,7 +2,7 @@
 // anything, so what a terminal would obey instead of showing has to go.
 let env.core.(
   bool.(bool, false, true),
-  effect.(diverge, fail, state),
+  effect.(fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
   num.(u32, u64),
@@ -21,7 +21,7 @@ let env.std.(
 let most : u32 := 4000
 
 // The text of an element of HTML: bytes in, clean text out.
-let {pub} of_html : bytes -> string / alloc, diverge, fail oom, state :=
+let {pub} of_html : bytes -> string / alloc, fail oom, state :=
   | data -> (
     let raw   := of_bytes data;
     let plain := without_entities (string.view raw);
@@ -29,49 +29,53 @@ let {pub} of_html : bytes -> string / alloc, diverge, fail oom, state :=
   )
 
 // A byte that is no UTF-8 becomes U+FFFD.
-let of_bytes : bytes -> string / alloc, diverge, fail oom, state :=
+let of_bytes : bytes -> string / alloc, fail oom, state :=
   | data -> (
     let desk := arena 40000;
     let out  := mut (builder.empty_in desk);
-    decoded 0 data out;
+    decoded most 0 data out;
     builder.text out
   )
 
-let decoded : u32 -> bytes -> mut builder -> () / alloc, diverge, fail oom, state :=
-  | at data out when at < most -> (
+// left counts bytes, of which each round takes one or more. It shows that the loop ends.
+let decoded : u32 -> u32 -> bytes -> mut builder -> () / alloc, fail oom, state :=
+  | left at data out when 0 < left ∧ at < most -> (
     match characters.decode at data with
       | none -> ()
       | some (code, next) -> (
         builder.add_char code out;
-        decoded next data out
+        decoded (left - 1) next data out
       )
   )
-  | _ _ _ -> ()
+  | _ _ _ _ -> ()
 
-let without_entities : str -> string / alloc, diverge, fail oom, state :=
+// What an entity stands for is not read again, so &amp;lt; is &lt; and no bracket.
+let without_entities : str -> string / alloc, fail oom, state :=
   | source -> (
     let desk := arena 40000;
     let out  := mut (builder.empty_in desk);
-    spelled source out;
+    let _    := text.split "&" (spelled out) true source;
     builder.text out
   )
 
-// What an entity stands for is not read again, so &amp;lt; is &lt; and no bracket.
-let spelled : str -> mut builder -> () / alloc, diverge, fail oom, state :=
-  | source out -> match text.cut "&" source with
-    | none -> builder.add source out
-    | some (before, rest) -> (
-      builder.add before out;
-      match entity rest with
-        | some (code, after) -> (
-          builder.add_char code out;
-          spelled after out
-        )
-        | none -> (
-          builder.add "&" out;
-          spelled rest out
-        )
-    )
+// Each part but the first one stands behind a &.
+let spelled : mut builder -> bool -> str -> bool / alloc, fail oom, state :=
+  | out true part  -> (
+    builder.add part out;
+    false
+  )
+  | out false part -> (
+    match entity part with
+      | some (code, after) -> (
+        builder.add_char code out;
+        builder.add after out
+      )
+      | none -> (
+        builder.add "&"  out;
+        builder.add part out
+      );
+    false
+  )
 
 let entity : str -> option (u32, str) :=
   | rest -> match text.cut ";" rest with
@@ -133,32 +137,30 @@ let mode := (
 
 // One line without control characters, sequences for the terminal and marks that turn
 // the direction of the row. Blanks and line breaks become one blank.
-let {pub} clean : str -> string / alloc, diverge, fail oom, state :=
+let {pub} clean : str -> string / alloc, fail oom, state :=
   | source -> (
     let desk := arena 40000;
     let out  := mut (builder.empty_in desk);
     let (short, _) := utf8.within most source;
-    cleaned plain false short out;
+    let _ := utf8.fold (cleaned out) (plain, false) short;
     builder.text out
   )
 
+// What comes behind one more character, and whether a blank is due before the next one.
 let cleaned :
-  mode -> bool -> str -> mut builder -> () / alloc, diverge, fail oom, state :=
-  | how gap source out -> match (how, utf8.next source) with
-    | (_, none)               -> ()
-    | (plain, some (c, rest)) -> plainly (kind_of c) c gap rest out
-    | (_,     some (c, rest)) -> cleaned (behind how c) gap rest out
-
-let plainly :
-  kind -> u32 -> bool -> str -> mut builder -> () / alloc, diverge, fail oom, state :=
-  | shown code gap rest out -> (
-    spaced gap out;
-    builder.add_char code out;
-    cleaned plain false rest out
+  mut builder -> (mode, bool) -> u32 -> (mode, bool) / alloc, fail oom, state :=
+  | out (plain, gap) code -> (
+    match kind_of code with
+      | shown  -> (
+        spaced gap out;
+        builder.add_char code out;
+        (plain, false)
+      )
+      | blank  -> (plain, true)
+      | hidden -> (plain, gap)
+      | starts how -> (how,   gap)
   )
-  | blank _ _ rest out          -> cleaned plain true rest out
-  | hidden _ gap rest out       -> cleaned plain gap  rest out
-  | (starts how) _ gap rest out -> cleaned how   gap  rest out
+  | _ (how, gap) code     -> (behind how code, gap)
 
 let spaced : bool -> mut builder -> () / alloc, fail oom, state :=
   | true out when 0 < builder.len out -> builder.add " " out
@@ -220,17 +222,18 @@ let behind : mode -> u32 -> mode :=
   | plain _       -> plain
 
 // The text in at most so many columns of a terminal, with … for what is missing.
-let {pub} fit : u32 -> str -> string / alloc, diverge, fail oom :=
+let {pub} fit : u32 -> str -> string / alloc, fail oom :=
   | columns source when grapheme.columns source ≤ columns -> "${source}"
   | columns source -> (
-    let (kept, _) := cut_at 0 columns source source;
+    let (kept, _) := cut_at (str.len source) 0 columns source source;
     "${text.trim_end kept}…"
   )
 
-// Take whole letters while a column for the … is left.
-let cut_at : u32 -> u32 -> str -> str -> (str, str) / diverge :=
-  | used columns rest whole -> match grapheme.next rest with
+// Take whole letters while a column for the … is left. left counts bytes, as above.
+let cut_at : u32 -> u32 -> u32 -> str -> str -> (str, str) :=
+  | 0 _ _ _ whole -> (whole, "")
+  | left used columns rest whole -> match grapheme.next rest with
     | none -> (whole, "")
     | some (letter, later) -> match used + grapheme.columns letter with
-      | n when n < columns -> cut_at n columns later whole
+      | n when n < columns -> cut_at (left - 1) n columns later whole
       | _                  -> utf8.within (str.len whole - str.len rest) whole

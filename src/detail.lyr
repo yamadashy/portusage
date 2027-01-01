@@ -1,7 +1,7 @@
 // Lays out all that is known about one port. Nothing here has an effect on anything.
 let env.core.(
   bool.(bool, false, true),
-  effect.(diverge, fail),
+  effect.(fail),
   failure.(oom),
   mem.(alloc, ref),
   num.(u32),
@@ -13,7 +13,7 @@ let env.(ask, command.(process), label, ports, ports.(port), words)
 
 let {pub} shown :
   ref (list port) -> ref (list process) -> ref port -> ref ask.answer ->
-    string / alloc, diverge, fail oom :=
+    string / alloc, fail oom :=
   | all processes p seen -> (
     let first  := page_lines p seen;
     let second := process_lines all processes p;
@@ -21,7 +21,7 @@ let {pub} shown :
     "${p.number}  ${p.what}\n\n${first}${second}${third}"
   )
 
-let page_lines : ref port -> ref ask.answer -> string / alloc, diverge, fail oom :=
+let page_lines : ref port -> ref ask.answer -> string / alloc, fail oom :=
   | p seen -> (
     let url := match string.view seen.scheme with
       | "" -> ""
@@ -38,8 +38,7 @@ let in_words : ref ask.answer -> str :=
     | (true, title) -> title
 
 let process_lines :
-  ref (list port) -> ref (list process) -> ref port ->
-    string / alloc, diverge, fail oom :=
+  ref (list port) -> ref (list process) -> ref port -> string / alloc, fail oom :=
   | all processes p -> (
     let pids    := list.look number_after "" (ref p.others);
     let start   := "${p.started}, ${words.age p.age} ago";

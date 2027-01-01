@@ -2,7 +2,6 @@
 let env.core.(
   array.(slice),
   bool.(bool, false, true),
-  effect.(diverge),
   num.(u8, u32),
   option.(none, option, some),
   text.(bytes, str),
@@ -12,25 +11,34 @@ let env.octets.(find, here)
 
 // The bytes between the tags of the first title, from an offset on. Comments, scripts,
 // styles and drawings can hold a title that is not that of the page.
-let {pub} find_title : u32 -> bytes -> option bytes / diverge :=
-  | at data -> match find "<" at data with
+let {pub} find_title : u32 -> bytes -> option bytes :=
+  | at data -> title_outside "" at data
+
+// The same, where close ends a part to leave out, or is "" outside of one.
+let title_outside : str -> u32 -> bytes -> option bytes :=
+  | "" at data when at < slice.len data    -> (
+    match (data[at], tag "title" (at + 1) data) with
+      | (60, true)  -> title_from (at + 6) data
+      | (60, false) -> title_outside (skipped (at + 1) data) (at + 1) data
+      | _           -> title_outside "" (at + 1) data
+  )
+  | close at data when at < slice.len data -> (
+    match here close at data with
+      | true  -> title_outside ""    (at + 1) data
+      | false -> title_outside close (at + 1) data
+  )
+  | _ _ _ -> none
+
+// The offset is that behind the name of the tag.
+let title_from : u32 -> bytes -> option bytes :=
+  | at data -> match tag_end 0 at data with
     | none -> none
-    | some open -> match skipped (open + 1) data with
-      | ""    -> (
-        match tag "title" (open + 1) data with
-          | false -> find_title (open + 1) data
-          | true  -> match tag_end 0 (open + 6) data with
-            | none -> none
-            | some from -> match find "</title" from data with
-              | none      -> none
-              | some stop -> some (octets.part from stop data)
-      )
-      | close -> match find close (open + 1) data with
-        | none    -> none
-        | some at -> find_title (at + 1) data
+    | some from -> match find "</title" from data with
+      | none      -> none
+      | some stop -> some (octets.part from stop data)
 
 // What ends the part that starts here, if it is one to leave out.
-let skipped : u32 -> bytes -> str / diverge :=
+let skipped : u32 -> bytes -> str :=
   | at data -> match here "!--" at data with
     | true  -> "-->"
     | false -> match tag "script" at data with
@@ -42,7 +50,7 @@ let skipped : u32 -> bytes -> str / diverge :=
           | false -> ""
 
 // Whether the name of a tag stands here as a whole word.
-let tag : str -> u32 -> bytes -> bool / diverge :=
+let tag : str -> u32 -> bytes -> bool :=
   | name at data -> match here name at data with
     | false -> false
     | true  -> ends_name (at + str.len name) data
@@ -58,7 +66,7 @@ let ends_name : u32 -> bytes -> bool :=
 
 // The offset behind the > of a tag. One within quotes belongs to an attribute. quote is
 // the byte of the open quote, or 0.
-let tag_end : u8 -> u32 -> bytes -> option u32 / diverge :=
+let tag_end : u8 -> u32 -> bytes -> option u32 :=
   | quote at data when at < slice.len data -> (
     match (quote, data[at]) with
       | (0, 62)           -> some (at + 1)

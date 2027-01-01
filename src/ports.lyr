@@ -3,7 +3,7 @@
 // inputs and from the files of git.
 let env.core.(
   bool.(bool, false, true),
-  effect.(diverge, fail, state),
+  effect.(fail, state),
   failure.(oom),
   mem.(alloc, ref),
   num.(u32),
@@ -50,7 +50,7 @@ let bundle := (
 // The records in the order of the ports.
 let {pub} known :
   list socket -> ref (list link) -> ref (list process) ->
-    list port / alloc, diverge, fail oom, fs.read, state :=
+    list port / alloc, fail oom, fs.read, state :=
   | sockets links processes ->
     sockets
       |> list.sort by_port
@@ -84,7 +84,7 @@ let is : u32 -> ref u32 -> bool :=
 
 let described :
   ref (list link) -> ref (list process) -> bundle ->
-    port / alloc, diverge, fail oom, fs.read, state :=
+    port / alloc, fail oom, fs.read, state :=
   | links processes b -> (
     let first   := oldest processes (ref b.pids);
     let users   := users_of links processes (ref b.pids) b.number;
@@ -184,7 +184,7 @@ let older : ref (list process) -> (u32, u32) -> ref u32 -> (u32, u32) :=
 // Two programs can have one port at different addresses. Then both are named.
 let whats :
   length -> ref (list process) -> string -> ref (list u32) ->
-    string / alloc, diverge, fail oom :=
+    string / alloc, fail oom :=
   | _ _ named nil -> named
   | how processes named (cons (pid, rest)) -> match find pid processes with
     | none   -> whats how processes named rest
@@ -200,28 +200,28 @@ let name_as : length -> ref process -> str :=
   | short p -> string.view p.name
 
 // A name joins those before it, each once.
-let {pub} with_name : str -> string -> string / alloc, diverge, fail oom :=
+let {pub} with_name : str -> string -> string / alloc, fail oom :=
   | name ""     -> "${name}"
   | name so_far -> match listed name (string.view so_far) with
     | true  -> so_far
     | false -> "${so_far}, ${name}"
 
-let listed : str -> str -> bool / diverge :=
-  | name names -> match text.cut ", " names with
-    | none -> text.equal name names
-    | some (first, _) when text.equal name first -> true
-    | some (_, rest) -> listed name rest
+let listed : str -> str -> bool :=
+  | name names -> text.split ", " (is_either name) false names
+
+let is_either : str -> bool -> str -> bool :=
+  | name found other -> found ∨ text.equal name other
 
 // The programs at the other ends of the connections of a port. Any program that calls
 // another device can get the same number for its own end, so the owner counts too.
 let users_of :
   ref (list link) -> ref (list process) -> ref (list u32) -> u32 ->
-    string / alloc, diverge, fail oom :=
+    string / alloc, fail oom :=
   | links processes pids number -> list.look (used links processes pids number) "" links
 
 let used :
   ref (list link) -> ref (list process) -> ref (list u32) -> u32 -> string ->
-    ref link -> string / alloc, diverge, fail oom :=
+    ref link -> string / alloc, fail oom :=
   | links processes pids number so_far l when l.port = number -> (
     match serves processes pids l.pid with
       | false -> so_far
@@ -305,7 +305,7 @@ let beyond : ref socket -> bool :=
   | s -> ¬(loops (string.view s.host))
 
 // The addresses, each once. * alone stands for both families.
-let place_after : string -> ref socket -> string / alloc, diverge, fail oom :=
+let place_after : string -> ref socket -> string / alloc, fail oom :=
   | so_far s -> (
     let place := "${s.host}:${s.port}";
     with_name (string.view place) so_far

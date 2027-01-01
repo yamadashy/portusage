@@ -3,7 +3,7 @@
 let env.core.(
   array.(slice),
   bool.(bool, decide_bool, false, true),
-  effect.(diverge, fail, state),
+  effect.(fail, state),
   failure.(oom),
   mem.(alloc),
   num.(u8, u32),
@@ -29,7 +29,7 @@ let {pub} most : u32 := 65536
 
 // How many bytes the answer is worth: 0 as long as nobody can tell. Only a page of HTML
 // can have a title, so of anything else the head is enough.
-let {pub} worth : bytes -> u32 / diverge :=
+let {pub} worth : bytes -> u32 :=
   | data when ¬(speaks_http data) -> 1
   | data -> match body_of data with
     | none -> 0
@@ -48,7 +48,7 @@ let speaks_http : bytes -> bool :=
     | err _    -> false
 
 // The offset behind the empty line that ends the head.
-let body_of : bytes -> option u32 / diverge :=
+let body_of : bytes -> option u32 :=
   | data -> match find "\r\n\r\n" 0 data with
     | some at -> some (at + 4)
     | none    -> match find "\n\n" 0 data with
@@ -57,7 +57,7 @@ let body_of : bytes -> option u32 / diverge :=
 
 // The value of a field of the head, or "" without one. The name stands with the line
 // feed before it and the colon behind it.
-let field : str -> u32 -> bytes -> str / diverge :=
+let field : str -> u32 -> bytes -> str :=
   | name body data -> match find name 0 data with
     | some at when at < body -> (
       let from := at + str.len name;
@@ -82,10 +82,10 @@ let content := (
   | other
 )
 
-let kind_of : u32 -> bytes -> content / diverge :=
+let kind_of : u32 -> bytes -> content :=
   | body data -> named (str.bytes (field "\ncontent-type:" body data))
 
-let named : bytes -> content / diverge :=
+let named : bytes -> content :=
   | data when slice.len data = 0 -> unnamed
   | data -> match (find "html" 0 data, find "json" 0 data) with
     | (some _, _) -> html
@@ -104,14 +104,14 @@ let readable : u32 -> content -> bool :=
   | _ _         -> false
 
 // Whether the title is complete, asked only where a tag has just ended.
-let {pub} has_title : bytes -> bool / diverge :=
+let {pub} has_title : bytes -> bool :=
   | data -> match body_of data with
     | none -> false
     | some body -> match title.find_title body data with
       | some _ -> true
       | none   -> false
 
-let {pub} of : bytes -> reply / alloc, diverge, fail oom, state :=
+let {pub} of : bytes -> reply / alloc, fail oom, state :=
   | data when slice.len data < 5 ∨ ¬(speaks_http data) -> no_page "not web" "" false
   | data -> match body_of data with
     | none      -> no_page "" "" true
@@ -121,7 +121,7 @@ let no_page : string -> string -> bool -> reply :=
   | said server http ->
     reply (page := false, title := "", said := said, server := server, http := http)
 
-let judged : u32 -> u32 -> bytes -> string -> reply / alloc, diverge, fail oom, state :=
+let judged : u32 -> u32 -> bytes -> string -> reply / alloc, fail oom, state :=
   | status body data server -> (
     let kind := kind_of body data;
     match (readable status kind, status) with
@@ -137,12 +137,12 @@ let titled : content -> string -> string -> reply :=
   | _ title server    ->
     reply (page := true, title := title, said := "", server := server, http := true)
 
-let title_in : u32 -> bytes -> string / alloc, diverge, fail oom, state :=
+let title_in : u32 -> bytes -> string / alloc, fail oom, state :=
   | body data -> match title.find_title body data with
     | none      -> ""
     | some name -> label.of_html name
 
-let server_in : u32 -> bytes -> string / alloc, diverge, fail oom, state :=
+let server_in : u32 -> bytes -> string / alloc, fail oom, state :=
   | body data -> (
     let first  := label.clean (field "\nserver:" body data);
     let second := label.clean (field "\nx-powered-by:" body data);
@@ -176,7 +176,7 @@ let {pub} target := (
 )
 
 // path is the one that was asked, for a target that counts from there.
-let {pub} target_of : u32 -> str -> bytes -> target / alloc, diverge, fail oom :=
+let {pub} target_of : u32 -> str -> bytes -> target / alloc, fail oom :=
   | port path data when speaks_http data ∧ sends (status_of data) -> (
     match body_of data with
       | none -> stays
@@ -251,7 +251,7 @@ let before_query : str -> str :=
     | none            -> place
 
 // The path goes into the next request, so a blank or a line break must not be in it.
-let safe : target -> target / diverge :=
+let safe : target -> target :=
   | goes path -> (
     match visible 0 (str.bytes (string.view path)) with
       | true  -> goes path
@@ -260,7 +260,7 @@ let safe : target -> target / diverge :=
   | stays     -> stays
   | leaves    -> leaves
 
-let visible : u32 -> bytes -> bool / diverge :=
+let visible : u32 -> bytes -> bool :=
   | at data when at < slice.len data -> (
     match 32 < data[at] ∧ data[at] < 127 with
       | true  -> visible (at + 1) data
