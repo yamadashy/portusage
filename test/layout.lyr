@@ -11,7 +11,7 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(list, list.(cons, list, nil), num.u32, testing.(expect, it, suite), text)
-let env.(ask, command, detail, groups, lsof, ports)
+let env.(ask, command, command.(existing), detail, groups, lsof, ports)
 
 // A port on each line: its number, project, name, script, the value of --name, whether it
 // is open to other devices, who has started it, its age, a process that is connected, and
@@ -445,10 +445,16 @@ let detail_of :
   u32 -> ask.answer -> string / alloc, diverge, fail oom, fs.read, state :=
   | number seen -> (
     let (sockets, links, known) := lsof.read open_files;
-    let runs := command.read running (ref known);
-    let all  := ports.known sockets (ref links) (ref runs);
+    let runs := with no_file
+      command.read running (ref known);
+    let all := ports.known sockets (ref links) (ref runs);
     told number (ref all) (ref all) (ref runs) (ref seen)
   )
+
+// No command line here names a file that is there.
+let no_file : (() -> a / (existing, state, e)) -> a / (state, e) :=
+  | (existing _ k) -> k none
+  | x              -> x
 
 let told :
   u32 -> ref (list ports.port) -> ref (list ports.port) -> ref (list command.process) ->

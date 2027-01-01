@@ -1,7 +1,7 @@
 // Tests the parts that read: the answer of a server, the title of a page, what lsof and
 // ps print, and the file of answers. Nothing here starts a program or asks a port.
 let env.core.(
-  bool.(false, true),
+  bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, ref),
@@ -16,7 +16,11 @@ let env.std.(
   testing.(expect, it, suite),
   text,
 )
-let env.(ask, command, label, lsof, memory, ports, reply, title, words)
+let env.(
+  ask, command,
+  command.(existing),
+  label, lsof, memory, ports, reply, title, words
+)
 
 let main :=
   | () -> with suite
@@ -27,6 +31,7 @@ let main :=
     redirects ()
     sockets ()
     processes ()
+    commands ()
     remembered ()
     ages ()
 
@@ -255,7 +260,7 @@ let with_link : string -> ref lsof.link -> string / alloc, fail oom :=
 let with_folder : string -> ref lsof.process -> string / alloc, fail oom :=
   | so_far p -> "${so_far}${p.pid} ${p.name} ${p.folder}\n"
 
-// The start has one blank more before a day below 10. No file of these paths is there.
+// The start has one blank more before a day below 10.
 let running : str := """
     501     1       40 Fri Jan  1 21:00:00 2027     node /absent/web.js --key=s3cret
     502   501    01:40 Thu Dec 31 21:00:00 2026     /absent/python3 -m http.server 8000 --name shop s3cret
@@ -283,7 +288,7 @@ let named : str := """
 let processes :=
   | () -> (
     let (_, _, known) := lsof.read named;
-    let found := list.reverse (command.read running (ref known));
+    let found := list.reverse (read_from running (ref known));
     with it "reads the processes of ps"
       expect (list.look with_process "" (ref found)) """
         501 1 40 'Fri Jan  1 21:00:00 2027' node, node
@@ -304,6 +309,69 @@ let with_process : string -> ref command.process -> string / alloc, fail oom :=
       | _           -> " by another one";
     "${so_far}${p.pid} ${p.parent} ${p.age} '${p.started}' ${p.what}, ${p.name}${mark}\n"
   )
+
+// What the command lines name, if it is there. The types have no fs.read, so these are all
+// the files that the reader can find.
+let files : str := """
+  /code/web.js
+  /code/my web server.js
+  /code/庭 é.js
+  /code/apps/search/src/index.ts
+  /code/tools/hook.js
+  /code/tools/run me
+
+  """
+
+let read_from :
+  str -> ref (list lsof.process) ->
+    list command.process / alloc, diverge, fail oom, state :=
+  | output known -> with on_list
+    command.read output known
+
+let on_list : (() -> a / (existing, state, e)) -> a / (state, e) :=
+  | (existing path k) -> (
+    match text.lines (is_line (string.view path)) false files with
+      | true  -> k (some path)
+      | false -> k none
+  )
+  | x -> x
+
+let is_line : str -> bool -> str -> bool :=
+  | word found line -> found ∨ text.equal word line
+
+// Each of these runs as node in /code, and says what of its command line is kept.
+let commands :=
+  | () -> with it "takes the script and its name from a command line, and nothing else"
+    expect (ran "web.js --key=s3cret") "web.js, web, /code/web.js"
+    expect (ran "/code/web.js s3cret") "web.js, web, /code/web.js"
+    expect (
+      ran "my web server.js s3cret"
+    ) "my web server.js, my web server, /code/my web server.js"
+    expect (ran "M-eM-:M-- M-CM-).js")         "庭 é.js, 庭 é, /code/庭 é.js"
+    expect (ran "web.js s3cret --name a b")    "web.js a, web, /code/web.js"
+    expect (ran "web.js s3cret --name=cart b") "web.js cart, web, /code/web.js"
+    expect (ran "web.js --names s3cret")       "web.js, web, /code/web.js"
+    expect (ran "web.js --names x --name y")   "web.js y, web, /code/web.js"
+    expect (ran "--inspect web.js")        "web.js, web, /code/web.js"
+    expect (ran "-r tools/hook.js web.js") "web.js, web, /code/web.js"
+    expect (ran "-e s3cret web.js")        "node, node, "
+    expect (ran "s3cret web.js") "web.js, web, /code/web.js"
+    expect (ran "tools/run me")  "run me, run me, /code/tools/run me"
+    expect (
+      ran "apps/search/src/index.ts"
+    ) "index.ts, search, /code/apps/search/src/index.ts"
+    expect (ran "gone.js") "node, node, "
+
+let ran : str -> string / alloc, diverge, fail oom, state :=
+  | words -> (
+    let (_, _, known) := lsof.read "p9\ncnode\nfcwd\nn/code\n";
+    let line  := " 9 1 05 Fri Jan  1 21:00:00 2027     node ${words}\n";
+    let found := read_from (string.view line) (ref known);
+    list.look with_script "" (ref found)
+  )
+
+let with_script : string -> ref command.process -> string / alloc, fail oom :=
+  | so_far p -> "${so_far}${p.what}, ${p.name}, ${p.file}"
 
 // From here on: the file of answers.
 

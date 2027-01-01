@@ -378,8 +378,6 @@ let all_ports : str := """
     http://localhost:41019  Garden plan  shop  Ns
     http://localhost:41045  Garden plan  shop  Ns
     http://localhost:41040  Garden plan  no project  Ns
-    http://localhost:41041  Garden plan  no project  Ns
-    http://localhost:41042  Garden plan  no project  Ns
     http://localhost:41043  Garden plan  no project  Ns
     http://localhost:41044  日本語のとても長い題名がここに入ります…  shop/cart  Ns
     http://localhost:41046  Garden plan  loose  Ns
@@ -457,7 +455,7 @@ let yes : bool -> string :=
 // The ports that have a page, in the order of the file.
 let pages :
   str :=
-  "01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 40 41 42 43 44 45 46 47 49 51 52 59 70 "
+  "01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 40 43 44 45 46 47 49 51 52 59 70 "
 
 let remembers :
   ref string -> ref string -> () / alloc, diverge, fail oom, fs.read, fs.write, io :=
@@ -647,7 +645,7 @@ let with_address : ref string -> string -> str -> string / alloc, diverge, fail 
 // The pages from top to bottom.
 let addresses :
   str :=
-  "01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 45 40 41 42 43 44 46 47 51 52 59 70 49 "
+  "01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 45 40 43 44 46 47 51 52 59 70 49 "
 
 // All the runs until here have asked a page once, and a port without one each time.
 let once :
@@ -697,8 +695,6 @@ let all_facts : str := """
   41027  web.js: no answer, shop, main, this Mac, nc, -
   41028  web.js: no answer, shop, main, network, nc, -
   41040  my web server.js a: Garden plan, -, -, this Mac, -, -
-  41041  web.js cart: Garden plan, -, -, this Mac, -, -
-  41042  web.js: Garden plan, -, -, this Mac, -, -
   41043  庭 é.js: Garden plan, -, -, this Mac, -, -
   41044  web.js: 日本語のとても長い題名がここに入りますので途中で切れるはずですよね, shop/cart, fix/total, this Mac, -, -
   41045  web.js: Garden plan, shop, main, this Mac, -, -
