@@ -273,51 +273,32 @@ let short : str -> str -> string / alloc, diverge, fail oom, state :=
         | folder -> label.clean folder
   )
 
-let without_ending : str -> str / alloc, fail oom :=
+let without_ending : str -> str / alloc, diverge, fail oom :=
   | name -> match path.ending name with
-    | some last when is_ending last -> path.stem name
-    | _                             -> name
+    | none      -> name
+    | some last -> match is_ending last with
+      | true  -> path.stem name
+      | false -> name
 
-let is_ending : str -> bool :=
-  | word -> match word with
-    | "js"  -> true
-    | "mjs" -> true
-    | "cjs" -> true
-    | "jsx" -> true
-    | "ts"  -> true
-    | "mts" -> true
-    | "cts" -> true
-    | "tsx" -> true
-    | "py"  -> true
-    | "pyw" -> true
-    | "rb"  -> true
-    | "php" -> true
-    | "pl"  -> true
-    | "jar" -> true
-    | "sh"  -> true
-    | "lua" -> true
-    | _     -> false
+let is_ending : str -> bool / diverge :=
+  | word ->
+    among word "js mjs cjs jsx ts mts cts tsx py pyw rb php pl jar sh lua"
 
-let is_common : str -> bool / alloc, fail oom :=
+// Whether a word is one of those in a line.
+let among : str -> str -> bool / diverge :=
+  | word words -> match text.cut " " words with
+    | none -> text.equal word words
+    | some (first, _) when text.equal word first -> true
+    | some (_, rest) -> among word rest
+
+let is_common : str -> bool / alloc, diverge, fail oom :=
   | name -> (
     let small := ascii.lower name;
     says_little (string.view small)
   )
 
-let says_little : str -> bool :=
-  | word -> match word with
-    | "server"   -> true
-    | "index"    -> true
-    | "main"     -> true
-    | "app"      -> true
-    | "start"    -> true
-    | "dev"      -> true
-    | "cli"      -> true
-    | "run"      -> true
-    | "serve"    -> true
-    | "launch"   -> true
-    | "__main__" -> true
-    | _          -> false
+let says_little : str -> bool / diverge :=
+  | word -> among word "server index main app start dev cli run serve launch __main__"
 
 // The nearest folder above a script that is not there for the build alone. That of a
 // person has their name, so it does not count.
@@ -330,19 +311,8 @@ let telling : str -> str / diverge :=
       | "/Users" -> ""
       | _        -> path.name folder
 
-let is_passed : str -> bool :=
-  | word -> match word with
-    | "."            -> true
-    | ".."           -> true
-    | "src"          -> true
-    | "dist"         -> true
-    | "bin"          -> true
-    | ".bin"         -> true
-    | "lib"          -> true
-    | "build"        -> true
-    | "out"          -> true
-    | "node_modules" -> true
-    | _              -> false
+let is_passed : str -> bool / diverge :=
+  | word -> among word ". .. src dist bin .bin lib build out node_modules"
 
 // The bytes at the end of a line, so many of them.
 let last : u32 -> str -> str :=
