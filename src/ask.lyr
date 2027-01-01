@@ -9,6 +9,7 @@ let env.core.(
   mem.(alloc, arena, mut, ref),
   num.(u8, u32),
   option.(none, some),
+  proof.(refine),
   result.(err, ok),
   task.(async, future, race),
   text.(bytes, str, string),
@@ -42,8 +43,11 @@ let ending := (
 // One place for the bytes of all ports. A port takes up to 240 KB of it.
 let desks := arena 64000000
 
-// How often a redirect to the same port is followed.
-let hops : u32 := 3
+// How many redirects to the same port were followed: three at most, and one more at a time.
+// A write that breaks a rule does not build.
+let hops  := refine u32 (| n -> n ≤ 3) (| old new -> new = old + 1)
+
+let trail := (followed : hops,)
 
 // What a port has said. title is that of a page, or "", and said what to tell of a port
 // that has no page. scheme is how to open it in a browser, or "".
@@ -59,11 +63,11 @@ let {pub} page :
   loopback -> u32 -> answer / alloc, async, diverge, fail oom, net, state :=
   | way port -> (
     let data  := mut (vec.empty_in desks ());
-    let trail := mut (vec.empty_in desks ());
+    let trail := mut (trail (followed := 0,));
     let talk  := future (visit way port "/" data trail);
     let end   := future (after_limit ());
     let how   := (race (talk, end)).await;
-    match vec.len trail with
+    match trail.followed with
       | 0 -> judged how (vec.view data)
       | _ -> behind_redirect how (vec.view data)
   )
@@ -114,14 +118,14 @@ let after_limit : () -> ending / async :=
     late
   )
 
-// Ask for the page, and once more in TLS if the other side hangs up on that. trail gets a
-// byte for each redirect that is followed.
+// Ask for the page, and once more in TLS if the other side hangs up on that. trail
+// counts the redirects that are followed, also of a talk that comes too late.
 let visit :
-  loopback -> u32 -> string -> mut (vec u8) -> mut (vec u8) ->
+  loopback -> u32 -> string -> mut (vec u8) -> mut trail ->
     ending / alloc, async, diverge, fail oom, net, state :=
   | way port path data trail -> (
     match talked way port (request port (string.view path)) data with
-      | closed when vec.len trail = 0 -> secured way port data
+      | closed when trail.followed = 0 -> secured way port data
       | said ->
         onward way port (
           reply.target_of port (string.view path) (vec.view data)
@@ -130,12 +134,16 @@ let visit :
   )
 
 let onward :
-  loopback -> u32 -> reply.target -> mut (vec u8) -> mut (vec u8) ->
+  loopback -> u32 -> reply.target -> mut (vec u8) -> mut trail ->
     ending / alloc, async, diverge, fail oom, net, state :=
-  | way port (reply.goes path) data trail when vec.len trail < hops -> (
-    let _ := vec.push 1 trail;
-    vec.truncate 0 data;
-    visit way port path data trail
+  | way port (reply.goes path) data trail -> (
+    match trail.followed with
+      | n when n < 3 -> (
+        trail.followed := n + 1;
+        vec.truncate 0 data;
+        visit way port path data trail
+      )
+      | _            -> said
   )
   | _ _ reply.leaves _ _ -> away
   | _ _ _ _ _            -> said
