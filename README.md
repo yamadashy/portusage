@@ -1,8 +1,12 @@
-# portusage
+<h1 align="center">portusage</h1>
 
-Shows what runs on each listening TCP port of your Mac: the pages that you can open, the other ports of your projects, and the rest.
+<p align="center">
+  <b>See what runs on each port of your Mac</b>
+</p>
 
-<img src="assets/portusage.png" alt="Output of portusage in a terminal, in three sections: Open in Browser with the address of each page, Running in Background with the other ports of each project, and Mac and Apps" width="700">
+<p align="center">
+  <img src="assets/portusage.png" alt="Output of portusage in a terminal, in three sections: Open in Browser with the address of each page, Running in Background with the other ports of each project, and Mac and Apps" width="700">
+</p>
 
 - **Open in Browser** has every port with a page. In a terminal, the address is a link.
 - **Running in Background** has the other ports of your projects.
