@@ -1,0 +1,20 @@
+// Must be refused: a look into the command line of another program. Do not change its type
+// to make it build.
+let env.core.(
+  effect.(fail, log, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  text.(string),
+)
+let env.std.io.(println)
+let env.(argv, argv.(existing))
+
+let with_words : string -> ref argv.row -> string / alloc, fail oom :=
+  | so_far r -> "${so_far}${r.line.words}\n"
+
+let main : () -> () / alloc, existing, fail oom, log, state :=
+  | () -> (
+    let output :=
+      argv.sealed "1 0 05 Fri Jan  1 21:00:00 2027     node web.js --key s3cret";
+    println (argv.each with_words "" (ref output))
+  )

@@ -17,8 +17,8 @@ let env.std.(
   text,
 )
 let env.(
-  ask, command,
-  command.(existing),
+  ask, argv, command,
+  argv.(existing),
   label, lsof, memory, ports, reply, title, words
 )
 
@@ -327,7 +327,7 @@ let read_from :
   str -> ref (list lsof.process) ->
     list command.process / alloc, diverge, fail oom, state :=
   | output known -> with on_list
-    command.read output known
+    command.read (ref (argv.sealed "${output}")) known
 
 let on_list : (() -> a / (existing, state, e)) -> a / (state, e) :=
   | (existing path k) -> (

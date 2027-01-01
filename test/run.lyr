@@ -44,7 +44,7 @@ let steps : str := """
 
 let modules :
   str :=
-  "minus.lyr octets.lyr label.lyr title.lyr words.lyr paint.lyr flow.lyr git.lyr lsof.lyr reply.lyr ask.lyr command.lyr ports.lyr memory.lyr asking.lyr detail.lyr groups.lyr"
+  "minus.lyr octets.lyr label.lyr title.lyr words.lyr paint.lyr flow.lyr git.lyr lsof.lyr reply.lyr ask.lyr argv.lyr command.lyr ports.lyr memory.lyr asking.lyr detail.lyr groups.lyr"
 
 // The folder of the test. Who makes it runs, and a second run waits until it is gone.
 let top : str := "/private/tmp/portusage-test"
@@ -55,6 +55,7 @@ let refused : str := """
   reject.lyr Calling called has the effect net,
   reject_loop.lyr Nothing shows that the calls of letters end
   reject_minus.lyr Nothing proves what the function asks for
+  reject_line.lyr This type keeps its representation private to its module
 
   """
 

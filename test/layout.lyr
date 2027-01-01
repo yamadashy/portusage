@@ -11,7 +11,7 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(list, list.(cons, list, nil), num.u32, testing.(expect, it, suite), text)
-let env.(ask, command, command.(existing), detail, groups, lsof, ports)
+let env.(ask, argv, command, argv.(existing), detail, groups, lsof, ports)
 
 // A port on each line: its number, project, name, script, the value of --name, whether it
 // is open to other devices, who has started it, its age, a process that is connected, and
@@ -446,7 +446,7 @@ let detail_of :
   | number seen -> (
     let (sockets, links, known) := lsof.read open_files;
     let runs := with no_file
-      command.read running (ref known);
+      command.read (ref (argv.sealed "${running}")) (ref known);
     let all := ports.known sockets (ref links) (ref runs);
     told number (ref all) (ref all) (ref runs) (ref seen)
   )

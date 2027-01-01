@@ -1,0 +1,324 @@
+// Reads what ps prints, the command lines of all programs. One can hold a password or a
+// token, so the types output and line keep their text to this file: no other one can
+// show, save or send it, or the build fails. What the functions with pub give away is all
+// that leaves: the numbers in front, the name of the program, that of the app around it,
+// the path of a script that is there or the module of Python, and the word behind --name.
+let env.core.(
+  array.(slice, vec),
+  bool.(bool, false, true),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(bytes, str, string),
+  universe.(type),
+)
+let env.std.(fs.path, list, list.(cons, list, nil), num.u32, text, text.ascii, vec)
+
+// The path itself if a file is there, and none if not. This is all that this file can
+// know of the disk. Who calls it says how to find out.
+let {pub} existing : string -> option string / existing
+
+let {pub} output : type := (text : string,)
+
+let {pub} sealed : string -> output :=
+  | text -> output (text := text,)
+
+// The words of one program, letters outside of ASCII spelled as M-C.
+let {pub} line : type := (words : string,)
+
+// started has the 24 letters of ps.
+let {pub} row := (
+  pid     : u32,
+  parent  : u32,
+  age     : u32,
+  started : string,
+  line    : line,
+)
+
+// Hand over each row. A line is the pid, that of the parent, the age, the start in 24
+// letters and the command line.
+let {pub} each :
+  (b -> ref row -> b / (alloc, existing, fail oom, state)) -> b -> ref output ->
+    b / alloc, existing, fail oom, state :=
+  | add start output -> text.lines (with_row add) start (string.view output.text)
+
+let with_row :
+  (b -> ref row -> b / (alloc, existing, fail oom, state)) -> b -> str ->
+    b / alloc, existing, fail oom, state :=
+  | add found line -> (
+    let (pid, line) := word line;
+    let (parent, line) := word line;
+    let (age, line) := word line;
+    let line := text.trim_start line;
+    match (str.slice 0 24 line, str.slice 24 (str.len line) line) with
+      | (ok started, ok words) -> (
+        let new := row (
+          pid     := number pid,
+          parent  := number parent,
+          age     := seconds age,
+          started := "${started}",
+          line    := line_of (text.trim words),
+        );
+        add found (ref new)
+      )
+      | _                      -> found
+  )
+
+let line_of : str -> line / alloc, fail oom :=
+  | words -> line (words := "${words}",)
+
+let word : str -> (str, str) :=
+  | line -> (
+    let line := text.trim_start line;
+    match text.cut " " line with
+      | some found -> found
+      | none       -> (line, "")
+  )
+
+let number : str -> u32 :=
+  | digits -> match u32.parse digits with
+    | ok n  -> n
+    | err _ -> 0
+
+// 06-19:14:44, 03:41:55 or 15:03, in seconds.
+let seconds : str -> u32 / alloc, fail oom :=
+  | age -> match text.cut "-" age with
+    | some (days, rest) -> number days * 86400 + clock rest
+    | none              -> clock age
+
+let clock : str -> u32 :=
+  | age -> text.split ":" (| (sum : u32) (part : str) -> sum * 60 + number part) 0 age
+
+// The name of the program as its first argument has it. A shell has a - there.
+let {pub} first_name : ref line -> string / alloc, fail oom :=
+  | line -> (
+    let (first, _) := word (string.view line.words);
+    let name := text.trim_start (path.name first);
+    match text.drop_start "-" name with
+      | some short -> "${short}"
+      | none       -> "${name}"
+  )
+
+// The name of the outermost app in the path of the program, or "".
+let {pub} app_of : str -> ref line -> string / alloc, fail oom, existing, state :=
+  | folder line -> app_in folder (string.view line.words)
+
+let app_in : str -> str -> string / alloc, fail oom, existing, state :=
+  | folder command when text.starts "/" command ∧ text.has ".app/" command -> (
+    let (program, _) := program_of folder command;
+    match text.cut ".app/" (string.view program) with
+      | some (front, _) -> "${path.name front}"
+      | none            -> ""
+  )
+  | _ _ -> ""
+
+// The path of the program, and where it ends in the line.
+let program_of : str -> str -> (string, u32) / alloc, fail oom, existing, state :=
+  | folder command -> match file_at_start folder command with
+    | some found -> found
+    | none -> (
+      let stop := next_blank 0 (str.bytes command);
+      (upto stop command, stop)
+    )
+
+let upto : u32 -> str -> string / alloc, fail oom :=
+  | stop line -> match str.slice 0 stop line with
+    | ok front -> "${front}"
+    | err _    -> ""
+
+let behind : u32 -> str -> str :=
+  | stop line -> match str.slice stop (str.len line) line with
+    | ok rest -> rest
+    | err _   -> ""
+
+// What a runtime runs: the path of the script, or the name of a module of Python, and the
+// word behind --name.
+let {pub} ran := (
+  file   : string,
+  called : string,
+)
+
+let {pub} nothing :=
+  | () -> ran (file := "", called := "")
+
+let {pub} script : str -> ref line -> ran / alloc, fail oom, existing, state :=
+  | folder line -> (
+    let words := string.view line.words;
+    let (_, stop) := program_of folder words;
+    script_or folder (behind stop words)
+  )
+
+let script_or : str -> str -> ran / alloc, fail oom, existing, state :=
+  | folder arguments -> match script_in (str.len arguments) folder arguments with
+    | none -> nothing ()
+    | some (found, left) -> (
+      let called := name_in left (last left arguments);
+      ran (file := found, called := "${called}")
+    )
+
+// The bytes at the end of a line, so many of them.
+let last : u32 -> str -> str :=
+  | left line when left ≤ str.len line -> behind (str.len line - left) line
+  | _ _ -> ""
+
+// The path, and how many bytes of the line stand behind it, with the blank there.
+let script_in :
+  u32 -> str -> str -> option (string, u32) / alloc, fail oom, existing, state :=
+  | 0 _ _ -> none
+  | left folder arguments -> (
+    let (first, rest) := word arguments;
+    match kind_of first with
+      | ends    -> none
+      | flag    -> script_in (left - 1) folder rest
+      | pair    -> script_in (left - 1) folder (behind_word rest)
+      | module  -> (
+        let (name, _) := word rest;
+        let later := behind (str.len name) (text.trim_start rest);
+        match is_module name with
+          | true  -> some ("${name}", str.len later)
+          | false -> none
+      )
+      | operand -> (
+        let line := text.trim_start arguments;
+        match file_at_start folder line with
+          | some (found, stop) -> some (found, str.len (behind stop line))
+          | none               -> script_in (left - 1) folder rest
+      )
+  )
+
+let behind_word : str -> str :=
+  | line -> match word line with
+    | (_, rest) -> rest
+
+let argument := (
+  | ends
+  | flag
+  | pair
+  | module
+  | operand
+)
+
+// Code in an argument is no script, so nothing behind it counts.
+let kind_of : str -> argument :=
+  | ""             -> ends
+  | "-e"           -> ends
+  | "--eval"       -> ends
+  | "-p"           -> ends
+  | "--print"      -> ends
+  | "-c"           -> ends
+  | "-m"           -> module
+  | "-r"           -> pair
+  | "--require"    -> pair
+  | "--import"     -> pair
+  | "--loader"     -> pair
+  | "--env-file"   -> pair
+  | "--conditions" -> pair
+  | "-C"           -> pair
+  | "-W"           -> pair
+  | "-X"           -> pair
+  | word when text.starts "-" word -> flag
+  | _                              -> operand
+
+let is_module : str -> bool :=
+  | name -> match ascii.span in_module name with
+    | (_, "") -> true
+    | _       -> false
+
+let in_module : ascii.class -> bool :=
+  | ascii.lower_letter -> true
+  | ascii.upper_letter -> true
+  | ascii.digit        -> true
+  | ascii.mark         -> true
+  | _                  -> false
+
+// The value of --name, up to the next blank, or "". rest starts with a blank.
+let name_in : u32 -> str -> str :=
+  | 0 _ -> ""
+  | left rest -> match text.cut " --name" rest with
+    | none -> ""
+    | some (_, later) ->
+      match (text.drop_start " " later, text.drop_start "=" later) with
+        | (some value, _) -> first_word value
+        | (_, some value) -> first_word value
+        | _               -> name_in (left - 1) later
+
+let first_word : str -> str :=
+  | line -> match text.cut " " line with
+    | some (first, _) -> first
+    | none            -> line
+
+// The file whose path stands at the start. ps does not tell where an argument ends, so
+// this takes one more word at a time until there is a file, at most twelve. The number
+// is where the path ends.
+let file_at_start :
+  str -> str -> option (string, u32) / alloc, fail oom, existing, state :=
+  | folder line -> grown 12 0 folder line
+
+let grown :
+  u32 -> u32 -> str -> str -> option (string, u32) / alloc, fail oom, existing, state :=
+  | 0 _ _ _ -> none
+  | left from folder line when from < str.len line -> (
+    let stop := next_blank from (str.bytes line);
+    match str.slice 0 stop line with
+      | err _    -> none
+      | ok front -> match real folder front with
+        | some found -> some (found, stop)
+        | none       -> grown (left - 1) (stop + 1) folder line
+  )
+  | _ _ _ _ -> none
+
+let next_blank : u32 -> bytes -> u32 :=
+  | at data when at < slice.len data -> (
+    match data[at] with
+      | 32 -> at
+      | _  -> next_blank (at + 1) data
+  )
+  | at _ -> at
+
+let real : str -> str -> option string / alloc, existing, fail oom, state :=
+  | folder front -> match existing (path.join front folder) with
+    | some found -> some found
+    | none -> match text.has "M-" front with
+      | true  -> existing (path.join (string.view (unspelled front)) folder)
+      | false -> none
+
+// M-C is the byte of C with the highest bit, and M^X that of a control character.
+let unspelled : str -> string / alloc, fail oom, state :=
+  | front -> (
+    let desk := arena 9000;
+    let out  := mut (vec.empty_in desk ());
+    spelled (str.len front) 0 (str.bytes front) out;
+    match str.from_utf8 (vec.view out) with
+      | ok text -> "${text}"
+      | err _   -> ""
+  )
+
+let spelled : u32 -> u32 -> bytes -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | left at data out when 0 < left ∧ at < slice.len data -> (
+    match (data[at], byte (at + 1) data, byte (at + 2) data) with
+      | (77, 45, b) -> (
+        put (b | 128) out;
+        spelled (left - 1) (at + 3) data out
+      )
+      | (77, 94, b) -> (
+        put ((b ^ 64) | 128) out;
+        spelled (left - 1) (at + 3) data out
+      )
+      | (b, _, _)   -> (
+        put b out;
+        spelled (left - 1) (at + 1) data out
+      )
+  )
+  | _ _ _ _ -> ()
+
+let byte : u32 -> bytes -> u8 :=
+  | at data when at < slice.len data -> data[at]
+  | _ _ -> 0
+
+let put : u8 -> mut (vec u8) -> () / alloc, fail oom, state :=
+  | b out -> match vec.push b out with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
