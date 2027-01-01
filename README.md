@@ -1,11 +1,11 @@
-<h1 align="center">portusage</h1>
+<h1 align="center">Portusage</h1>
 
 <p align="center">
   <b>See what runs on each port of your Mac</b>
 </p>
 
 <p align="center">
-  <img src="assets/portusage.png" alt="Output of portusage in a terminal, in three sections: Open in Browser with the address of each page, Running in Background with the other ports of each project, and Mac and Apps" width="700">
+  <img src="assets/portusage.png" alt="Output of Portusage in a terminal, in three sections: Open in Browser with the address of each page, Running in Background with the other ports of each project, and Mac and Apps" width="700">
 </p>
 
 - **Open in Browser** has every port with a page. In a terminal, the address is a link.
@@ -21,9 +21,9 @@ A Mac with Apple silicon. It has not been tried on anything else.
 
 ## Install
 
-portusage is written in [Lyren](https://github.com/lyren-lang/lyren) and has to be built from source. You need Git and the Xcode Command Line Tools.
+Portusage is written in [Lyren](https://github.com/lyren-lang/lyren) and has to be built from source. You need Git and the Xcode Command Line Tools.
 
-Build the Lyren compiler at the commit that portusage was tried with:
+Build the Lyren compiler at the commit that Portusage was tried with:
 
 ```sh
 git clone https://github.com/lyren-lang/lyren.git
@@ -34,7 +34,7 @@ lyr=$(cat .work/boot-path)
 cd ..
 ```
 
-Then, in the same shell, build portusage:
+Then, in the same shell, build Portusage:
 
 ```sh
 git clone https://github.com/yamadashy/portusage.git
@@ -56,7 +56,7 @@ Set `NO_COLOR` to turn off colors.
 
 ## What it does on the network
 
-To find the titles, portusage sends each server a request for its page. **This can wake a server that starts on demand.** It calls only your own Mac, at `127.0.0.1` or `::1`.
+To find the titles, Portusage sends each server a request for its page. **This can wake a server that starts on demand.** It calls only your own Mac, at `127.0.0.1` or `::1`.
 
 Each server is asked once, and the answer is remembered in `~/Library/Caches/portusage/answers` until its process ends. A server without a page is asked again until it has run for 30 seconds. `portusage 3000` always asks again.
 
