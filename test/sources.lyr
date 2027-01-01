@@ -1,0 +1,93 @@
+// Tests where the program does what. Its types say that a function may call, start or
+// write something, but not whom or what. So this reads the sources.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(cmp, fs, fs.path, list, testing.(expect, it, suite), text)
+
+let main :=
+  | () -> with suite
+    with it "calls a port in one file, at two addresses of this Mac"
+      expect (files_with "tcp.connect") "ask "
+      expect (files_with "/ net") ""
+      expect (quoted "four -> \"" "ask") "127.0.0.1 "
+      expect (quoted "six  -> \"" "ask") "::1 "
+    with it "starts four programs in one file"
+      expect (files_with "run_command")    "run "
+      expect (files_with "process.output") "run "
+      expect (files_with "process.run")    "run "
+      expect (files_with "program \"")     "run "
+      expect (quoted "program \"" "run") "/usr/sbin/lsof /bin/ps /bin/stty /bin/test "
+    with it "reads two variables in one file"
+      expect (files_with " variable \"") "run "
+      expect (quoted " variable \"" "run") "NO_COLOR HOME "
+    with it "writes in one file, which main alone may call"
+      expect (files_with "fs.write")  "memory portusage "
+      expect (files_with "fs.rename") "memory "
+      expect (after_first "fs.write" "portusage") "once"
+    with it "has the sequences for a terminal in one file"
+      expect (files_with "\\u{1b}") "paint "
+
+// The names of the files in src that have a word outside of their comments.
+let files_with : str -> string / alloc, diverge, fail oom, fs.read :=
+  | word -> match fs.glob "*.lyr" "src" with
+    | err _    -> "no folder src"
+    | ok files -> (
+      let sorted := list.sort by_name files;
+      list.look (with_file word) "" (ref sorted)
+    )
+
+let by_name : ref string -> ref string -> cmp.ordering :=
+  | a b -> cmp.texts (string.view a) (string.view b)
+
+let with_file :
+  str -> string -> ref string -> string / alloc, diverge, fail oom, fs.read :=
+  | word so_far path -> (
+    let name := path.stem (string.view path);
+    let code := code_of name;
+    match text.has word (string.view code) with
+      | true  -> "${so_far}${name} "
+      | false -> so_far
+  )
+
+// A file without its comments.
+let code_of : str -> string / alloc, diverge, fail oom, fs.read :=
+  | name -> match fs.read_to_string "src/${name}.lyr" with
+    | err _    -> ""
+    | ok whole -> text.lines with_code "" (string.view whole)
+
+let with_code : string -> str -> string / alloc, fail oom :=
+  | so_far line -> match text.cut "//" line with
+    | none            -> "${so_far}${line}\n"
+    | some (front, _) -> "${so_far}${front}\n"
+
+// What stands between each of these words and the next quote.
+let quoted : str -> str -> string / alloc, diverge, fail oom, fs.read :=
+  | front name -> (
+    let code := code_of name;
+    all_quoted front (string.view code) ""
+  )
+
+let all_quoted : str -> str -> string -> string / alloc, diverge, fail oom :=
+  | front code so_far -> match text.cut front code with
+    | none -> so_far
+    | some (_, rest) -> match text.cut "\"" rest with
+      | none               -> so_far
+      | some (word, later) -> all_quoted front later "${so_far}${word} "
+
+let after_first : str -> str -> string / alloc, diverge, fail oom, fs.read :=
+  | word name -> (
+    let code := code_of name;
+    match text.cut word (string.view code) with
+      | none -> "never"
+      | some (_, rest) -> match text.has word rest with
+        | true  -> "more than once"
+        | false -> "once"
+  )

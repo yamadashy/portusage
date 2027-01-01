@@ -1,0 +1,1164 @@
+// Tests the built program against servers that this test starts, see test/servers.lyr.
+// test/run.lyr starts it in a folder of its own, with ports that nobody else has.
+//
+// A sandbox keeps portusage from every other server of this Mac, and it gets a home of its
+// own. So a run wakes no server, and no other server can change what it compares. The
+// ports of other programs are in the output too, and mine leaves them out.
+let env.core.(
+  array.(slice),
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u8, u32, u64),
+  option.(none, option, some),
+  result.(err, ok, result),
+  task.(async, future, join, race),
+  text.(bytes, str, string),
+)
+let env.std.(
+  fs,
+  host.(
+    argument, command, exit, failure, in_directory, now, print, program, success,
+    variable, with_argument, with_environment, with_input_from, with_output_to,
+    with_variable
+  ),
+  num.u32, process, result, text, text.grapheme,
+)
+let env.servers
+let env.servers.(pause, port_of)
+
+let main :
+  () ->
+    exit
+      / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, process, state :=
+  | () -> match (argument 0, argument 1, argument 2, argument 3) with
+    | (some "launch", some top, some base, none) -> (
+      let _ := process.run (again top base);
+      success
+    )
+    | (some "test", some top, some base, none)   -> (
+      test top base;
+      success
+    )
+    | (some top, some base, some how, some columns) -> in_terminal top base how columns
+    | _                                             -> failure 2
+
+// This program once more, which goes on when the first one is killed.
+let again : string -> string -> command / alloc, fail oom :=
+  | top base ->
+    program ".work/whole"
+      |> with_argument "test"
+      |> with_argument top
+      |> with_argument base
+
+let test :
+  string -> string ->
+    ()
+      / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, process, state :=
+  | top base -> (
+    let _ := fs.write_text "${top}/started" "";
+    until_there "${top}/alone";
+    prepare (ref top);
+    next_second (ref top);
+    let servers := future (servers.crew false "${top}" "${base}" 0 100);
+    let checks  := future (all_checks (ref top) (ref base));
+    (race (servers, checks)).await;
+    let _ := fs.write_text "${top}/ended" "";
+    ()
+  )
+
+// The servers go on until the last check, so the file all_done is there only behind that.
+let all_checks :
+  ref string -> ref string ->
+    ()
+      / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, process, state :=
+  | top base -> (
+    orphan top base;
+    pause 2100;
+    until_ready top base 0;
+    overview top base;
+    terminals top base;
+    details top base;
+    after_new_start top base;
+    let _ := fs.write_text "${top}/all_done" "";
+    ()
+  )
+
+// From here on: the folder of the test.
+
+// The real claude is a link to a file with the number of its version, too.
+let prepare : ref string -> () / alloc, diverge, fail oom, fs.read, fs.write :=
+  | top -> (
+    text.lines (| () line -> folder top line) () folders;
+    text.lines (| () line -> file   top line) () files;
+    let _ :=
+      fs.write_text "${top}/cart/.git" "gitdir: ${top}/shop/.git/worktrees/cart\n";
+    text.lines (| () name -> program_called top name) () "node\nteapot\nkettle\n2.0.1";
+    let _ := fs.symlink_to "2.0.1" "${top}/bin/claude";
+    ()
+  )
+
+let program_called : ref string -> str -> () / alloc, fail oom, fs.read, fs.write :=
+  | top name -> (
+    let _ := fs.copy ".work/server" "${top}/bin/${name}";
+    ()
+  )
+
+let folders : str := """
+  asked
+  told
+  bin
+  home
+  other home
+  closed home
+  plain
+  shop/.git/worktrees/cart
+  shop/deep/er
+  cart
+  loose/.git
+  庭 plan/.git
+  farm/.git
+  farm/apps/search
+  farm/apps/server
+  farm/web/src
+  farm/tools
+  mixed/.git
+  twin/.git
+  agents/.git
+  fleet/.git
+  """
+
+// Each file with its text. Scripts are empty, since nobody reads them.
+let files : str := """
+  shop/.git/HEAD: ref: refs/heads/main
+  shop/.git/worktrees/cart/HEAD: ref: refs/heads/fix/total
+  loose/.git/HEAD: 0123456789abcdef
+  bin/codex:
+  shop/web.js:
+  shop/deep/er/web.js:
+  cart/web.js:
+  loose/web.js:
+  庭 plan/web.js:
+  plain/web.js:
+  plain/my web server.js:
+  plain/庭 é.js:
+  farm/apps/search/server.ts:
+  farm/apps/server/server.ts:
+  farm/web/src/index.js:
+  farm/tools/worker.js:
+  farm/vite.js:
+  farm/gallery:
+  mixed/web.js:
+  twin/web.js:
+  agents/one.js:
+  agents/two.js:
+  agents/hand.js:
+  agents/orphan.js:
+  fleet/worker.js:
+  """
+
+let folder : ref string -> str -> () / alloc, fail oom, fs.read, fs.write :=
+  | top name -> (
+    let _ := fs.create_dir_all "${top}/${name}";
+    ()
+  )
+
+let file : ref string -> str -> () / alloc, fail oom, fs.write :=
+  | top line -> match text.cut ":" line with
+    | none -> ()
+    | some (name, words) -> (
+      let _ := fs.write_text "${top}/${name}" "${text.trim_start words}\n";
+      ()
+    )
+
+// Wait for the start of a second. A file that was just written knows the time.
+let next_second : ref string -> () / alloc, async, fail oom, fs.read, fs.write :=
+  | top -> (
+    let clock := "${top}/clock";
+    let _     := fs.write_text clock "";
+    match fs.metadata clock with
+      | err _   -> ()
+      | ok seen -> match seen.modified with
+        | (_, nanoseconds) -> pause (1000 - (nanoseconds >> 20))
+  )
+
+// Each server writes an empty file once it listens.
+let until_ready :
+  ref string -> ref string -> u32 -> () / alloc, async, diverge, fail oom, fs.read :=
+  | _ _ 100 -> ()
+  | top base number -> (
+    match servers.tells number with
+      | true  -> until_there "${top}/asked/${port_of base number}"
+      | false -> ();
+    until_ready top base (number + 1)
+  )
+
+// The agent of the server 73 ends as soon as that is ready.
+let orphan :
+  ref string -> ref string -> () / alloc, async, diverge, fail oom, fs.read, process :=
+  | top base -> (
+    let agent := future (servers.run_one "${top}" "${base}" 74);
+    let ready := future (until_there "${top}/asked/${port_of base 73}");
+    (race (agent, ready)).await
+  )
+
+let until_there : string -> () / alloc, async, diverge, fail oom, fs.read :=
+  | path -> match fs.exists path with
+    | true  -> ()
+    | false -> (
+      pause 20;
+      until_there path
+    )
+
+// From here on: portusage.
+
+// Run it where it can call the ports of this test alone. A sandbox starts no program with
+// the rights of another user, as ps, unless it lets that one out.
+let portusage :
+  ref string -> ref string -> string -> string -> command / alloc, diverge, fail oom :=
+  | top base home more -> (
+    let front := "(version 1)(allow default)(deny network-outbound)";
+    let ps    := "(allow process-exec (literal \"/bin/ps\") (with no-sandbox))";
+    let calls := allowed base 0 "";
+    let start :=
+      program "/usr/bin/sandbox-exec"
+        |> with_argument "-p"
+        |> with_argument "${front}${calls}${ps}${more}"
+        |> with_argument ".work/portusage";
+    match string.view home with
+      | "" -> start
+      | _  -> start |> with_variable "HOME" home
+  )
+
+let allowed : ref string -> u32 -> string -> string / alloc, diverge, fail oom :=
+  | _ 100 so_far -> so_far
+  | base number so_far ->
+    allowed base (number + 1) "${so_far}${allowing (port_of base number)}"
+
+let allowing : string -> string / alloc, fail oom :=
+  | port -> "(allow network-outbound (remote ip \"localhost:${port}\"))"
+
+// Without a terminal, whoever runs the test.
+let no_terminal : str := "(deny file-read* file-write* (literal \"/dev/tty\"))"
+
+let told : command -> string / alloc, async, fail oom, process :=
+  | start -> match process.output start with
+    | err _    -> "did not start"
+    | ok ended -> match ended.status with
+      | 0 -> ended.text
+      | n -> "status ${n}: ${ended.text}"
+
+let plain :
+  ref string -> ref string -> string ->
+    string / alloc, async, diverge, fail oom, process :=
+  | top base home -> told (portusage top base home "${no_terminal}")
+
+// The program of a terminal of so many columns, which script makes. how is NO_COLOR, with
+// its value, or what stands between portusage and the terminal.
+let in_terminal :
+  string -> string -> string -> string ->
+    exit / alloc, async, diverge, fail oom, io, process :=
+  | top base how columns -> (
+    let size := program "/bin/stty"
+      |> servers.with_words (ref top) (ref columns) "rows 40 columns BASE";
+    let _     := process.run size;
+    let start := portusage (ref top) (ref base) "${top}/home" "";
+    match string.view how with
+      | "piped"  -> (
+        let _ := print (told start);
+        success
+      )
+      | "colors" -> ran start
+      | "1"         -> ran (start |> with_argument "1")
+      | "65536"     -> ran (start |> with_argument "65536")
+      | "NO_COLOR=" -> ran (start |> with_variable "NO_COLOR" "")
+      | _           -> ran (start |> with_variable "NO_COLOR" "1")
+  )
+
+let ran : command -> exit / alloc, async, fail oom, process :=
+  | start -> match process.run start with
+    | ok 0 -> success
+    | ok n -> failure n
+    | _    -> failure 99
+
+// From here on: what is compared.
+
+// The output without the ports of other programs, as if the ports of this test began with
+// 410. An age is Ns, and two blanks stand for any larger gap.
+let mine : ref string -> str -> string / alloc, diverge, fail oom :=
+  | base output -> (
+    let parts := text.split "\n\n" (with_part base) "" output;
+    let plain := text.replace (string.view base) "410" (string.view parts);
+    let plain := squeezed (without_ages 0 plain);
+    "${text.trim (string.view plain)}"
+  )
+
+// A heading always counts, and what stands below it if it has a port of this test. Below
+// the last one a line has the ports of several programs, so it never counts. The first
+// project that counts stands right below the heading, whatever was there before it.
+let with_part : ref string -> string -> str -> string / alloc, diverge, fail oom :=
+  | base so_far part -> (
+    let port := " ${base}";
+    let page := "localhost:${base}";
+    let apps := text.has "Mac and Apps:" part;
+    let mine := text.has (string.view port) part ∨ text.has (string.view page) part;
+    let gap  := match text.starts " " part ∧ text.ends "─\n" (string.view so_far) with
+      | true  -> ""
+      | false -> "\n";
+    match (mine ∧ ¬apps, text.starts " " part) with
+      | (true, _)      -> "${so_far}${gap}${part}\n"
+      | (false, true)  -> so_far
+      | (false, false) -> text.lines with_heading "${so_far}${gap}" part
+  )
+
+let with_heading : string -> str -> string / alloc, fail oom :=
+  | so_far line when text.starts " " line -> so_far
+  | so_far ""   -> so_far
+  | so_far line -> "${so_far}${line}\n"
+
+let without_ages : u32 -> string -> string / alloc, diverge, fail oom :=
+  | 100 words -> words
+  | n words   -> (
+    let age := " ${n}s";
+    without_ages (n + 1) (text.replace (string.view age) " Ns" (string.view words))
+  )
+
+// Every gap of more than two blanks within a line gets two.
+let squeezed : string -> string / alloc, diverge, fail oom :=
+  | words -> text.lines with_squeezed "" (string.view words)
+
+let with_squeezed : string -> str -> string / alloc, diverge, fail oom :=
+  | so_far line -> (
+    let words := text.trim_start line;
+    let lead  := text.repeat (str.len line - str.len words) " ";
+    let words := narrow "${words}";
+    "${so_far}${lead}${words}\n"
+  )
+
+let narrow : string -> string / alloc, diverge, fail oom :=
+  | words when text.has "   " (string.view words) ->
+    narrow (text.replace "   " "  " (string.view words))
+  | words -> words
+
+let check :
+  ref string -> string -> string -> string -> () / alloc, fail oom, fs.write, io :=
+  | _ title found wanted when text.equal (string.view found) (string.view wanted) -> (
+    let _ := print "ok ${title}\n";
+    ()
+  )
+  | top title found wanted -> (
+    let _ := print "FAIL ${title}\n--- expected\n${wanted}\n--- found\n${found}\n---\n";
+    let _ := fs.append_text "${top}/wrong" "${title}\n";
+    ()
+  )
+
+// The checks of one run of portusage. All ports and their order stand here.
+let all_ports : str := """
+  🌐 Open in Browser:
+  ───────────────────
+    http://localhost:41001  Garden plan  shop  Ns
+    http://localhost:41002  Garden plan  shop  Ns
+    http://localhost:41003  Garden plan  shop  Ns  LAN
+    http://localhost:41004  Garden plan  shop  Ns  LAN
+    http://localhost:41005  Garden plan  shop  Ns
+    http://localhost:41006  web  shop  Ns
+    http://localhost:41007  Slow page  shop  Ns
+    http://localhost:41008  web  shop  Ns
+    http://localhost:41009  Two reads  shop  Ns
+    http://localhost:41010  web  shop  Ns
+    http://localhost:41011  web  shop  Ns
+    http://localhost:41012  Please log in  shop  Ns
+    http://localhost:41013  Please log in  shop  Ns
+    http://localhost:41014  web  shop  Ns
+    http://localhost:41015  web  shop  Ns
+    http://localhost:41016  web  shop  Ns
+    http://localhost:41017  ared b  shop  Ns
+    http://localhost:41018  Garden plan  shop  Ns
+    http://localhost:41019  Garden plan  shop  Ns
+    http://localhost:41045  Garden plan  shop  Ns
+    http://localhost:41040  Garden plan  no project  Ns
+    http://localhost:41041  Garden plan  no project  Ns
+    http://localhost:41042  Garden plan  no project  Ns
+    http://localhost:41043  Garden plan  no project  Ns
+    http://localhost:41044  日本語のとても長い題名がここに入ります…  shop/cart  Ns
+    http://localhost:41046  Garden plan  loose  Ns
+    http://localhost:41047  Garden plan  庭 plan  Ns
+    http://localhost:41051  Garden plan  farm  Ns
+    http://localhost:41052  gallery  farm  Ns
+    http://localhost:41059  Garden plan  farm  Ns
+    http://localhost:41070  Garden plan  agents  Ns  by Claude
+    http://localhost:41049  Garden plan
+
+  📦 Running in Background:
+  ─────────────────────────
+    twin  Ns
+      41063  web  web.js
+      41064  web  web.js
+
+    mixed
+      41061  web  web.js  Ns
+      41062  web  web.js  Ns
+
+    shop  Ns
+      web.js  web 41020, 41021, 41022, 41023, 41024, 41025, 41026, 41027, 41028 LAN
+
+    farm  Ns
+      41050  search  server.ts  ← mixed web, server
+      41053  server  server.ts
+      41054 LAN  web  index.js
+      worker.js  mail 41055  stock 41056 LAN  worker 41057, 41058
+
+    agents  Ns
+      41071 LAN  two  two.js  by Codex
+      41072  hand  hand.js  ← nc
+      41073  orphan  orphan.js
+
+    fleet  Ns
+      41083  worker  worker.js  by Codex
+      41084  worker  worker.js  by Codex
+      worker.js  worker 41080, 41081, 41082  by Claude
+      worker.js  worker 41085, 41086, 41087
+
+  💻 Mac and Apps:
+  ────────────────
+  """
+
+let overview :
+  ref string -> ref string ->
+    () / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, process :=
+  | top base -> (
+    let start  := now ();
+    let output := plain top base "${top}/home";
+    let took   := now () - start;
+    look_at top base (string.view output);
+    remembers top base;
+    check top "takes less than 3 seconds" (yes (took < 3000000000)) "yes"
+  )
+
+let look_at :
+  ref string -> ref string -> str -> () / alloc, diverge, fail oom, fs.write, io :=
+  | top base output -> (
+    check top "shows all ports in their sections" (mine base output) "${all_ports}";
+    let app := "  teapot ${port_of base 48}  ";
+    let all := text.replace "\n" "  " output;
+    check top "shows a program without a project among the apps" (
+      yes (text.has (string.view app) (string.view all))
+    ) "yes";
+    check top "starts with a blank line and does not end with one" (
+      yes (text.starts "\n🌐" output ∧ ¬(text.ends "\n\n" output))
+    ) "yes"
+  )
+
+let yes : bool -> string :=
+  | true  -> "yes"
+  | false -> "no"
+
+// The ports that have a page, in the order of the file.
+let pages :
+  str :=
+  "01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 40 41 42 43 44 45 46 47 49 51 52 59 70 "
+
+let remembers :
+  ref string -> ref string -> () / alloc, diverge, fail oom, fs.read, fs.write, io :=
+  | top base -> (
+    let folder := "${top}/home/Library/Caches/portusage";
+    check
+      top "lets only the user read the file of answers"
+      "${permissions folder} ${permissions "${folder}/answers"}" "448 384";
+    check top "leaves nothing else there" (names_in folder) "answers";
+    check top "remembers the pages and nothing else yet" (kept "" top base) "${pages}"
+  )
+
+let permissions : ref string -> u32 / fs.read :=
+  | path -> match fs.metadata path with
+    | ok seen -> seen.permissions
+    | err _   -> 0
+
+let names_in : ref string -> string / alloc, fail oom, fs.read :=
+  | folder -> match fs.read_dir folder with
+    | err _    -> "none"
+    | ok found -> fs.entries (| so_far _ name -> "${so_far}${name}") "" (ref found)
+
+let answers : ref string -> string / alloc, fail oom, fs.read :=
+  | top -> read_all "${top}/home/Library/Caches/portusage/answers"
+
+let read_all : string -> string / fs.read :=
+  | path -> match fs.read_to_string path with
+    | ok words -> words
+    | err _    -> ""
+
+// The last two digits of the ports of this test in the file of answers, from all lines or
+// from those of pages. After 30 seconds the others are there too.
+let kept :
+  str -> ref string -> ref string -> string / alloc, diverge, fail oom, fs.read :=
+  | word top base -> (
+    let all := answers top;
+    text.lines (with_kept word base) "" (string.view all)
+  )
+
+let with_kept :
+  str -> ref string -> string -> str -> string / alloc, diverge, fail oom :=
+  | word _ so_far line when ¬(text.has word line) -> so_far
+  | _ base so_far line -> match text.drop_start (string.view base) line with
+    | none -> so_far
+    | some rest -> match str.slice 0 2 rest with
+      | ok digits -> "${so_far}${digits} "
+      | err _     -> so_far
+
+// From here on: terminals.
+
+// The columns of each terminal and what stands between it and portusage.
+let terminal : u32 -> (str, str) :=
+  | 0 -> ("100", "colors")
+  | 1 -> ("100", "NO_COLOR=1")
+  | 2 -> ("100", "NO_COLOR=")
+  | 3 -> ("100", "piped")
+  | 4 -> ("140", "colors")
+  | 5 -> ("80",  "colors")
+  | 6 -> ("60",  "colors")
+  | 7 -> ("40",  "colors")
+  | 8 -> ("39",  "colors")
+  | _ -> ("0",   "colors")
+
+let terminals :
+  ref string -> ref string ->
+    () / alloc, async, diverge, fail oom, fs.read, fs.write, io, process :=
+  | top base -> (
+    all_terminals top base 0 10;
+    check top "has colors and links in a terminal" (
+      yes (text.has (string.view (link base)) (string.view (shown top 0)))
+    ) "yes";
+    check top "has colors with an empty NO_COLOR" (painted top 2) "yes";
+    check
+      top "has none with a NO_COLOR or in a pipe" "${painted top 1} ${painted top 3}"
+      "no no";
+    same top base "100 columns" 0;
+    same top base "NO_COLOR"    1;
+    same top base "a pipe"      3;
+    same top base "140 columns" 4;
+    same top base "39 columns"  8;
+    same top base "an unknown width" 9;
+    fits top base "80" 5;
+    fits top base "60" 6;
+    fits top base "40" 7;
+    once top base
+  )
+
+// All at the same time. Each output goes to a file.
+let all_terminals :
+  ref string -> ref string -> u32 -> u32 ->
+    () / alloc, async, diverge, fail oom, process :=
+  | top base from stop when from + 1 < stop -> (
+    let middle := from + ((stop - from) >> 1);
+    let first  := future (all_terminals top base from   middle);
+    let later  := future (all_terminals top base middle stop);
+    let _      := (join (first, later)).await;
+    ()
+  )
+  | top base number _ -> (
+    let _ := process.run (terminal_of top base number);
+    ()
+  )
+
+// script makes a terminal, and this very program sets its size there.
+let terminal_of :
+  ref string -> ref string -> u32 -> command / alloc, diverge, fail oom :=
+  | top base number -> (
+    let (columns, how) := terminal number;
+    let words := "-q /dev/null .work/whole TOP BASE ${how} ${columns}";
+    program "/usr/bin/script"
+      |> servers.with_words top base (string.view words)
+      |> with_input_from "/dev/null"
+      |> with_output_to "${top}/told/terminal ${number}"
+  )
+
+// What a terminal got, without what script itself says at the end of its input.
+let shown : ref string -> u32 -> string / alloc, diverge, fail oom, fs.read :=
+  | top number -> (
+    let all := read_all "${top}/told/terminal ${number}";
+    let all := text.replace "^D\u{8}\u{8}" "" (string.view all);
+    text.replace "\r" "" (string.view all)
+  )
+
+let painted : ref string -> u32 -> string / alloc, diverge, fail oom, fs.read :=
+  | top number -> yes (text.has "\u{1b}" (string.view (shown top number)))
+
+let link : ref string -> string / alloc, fail oom :=
+  | base -> (
+    let url := "http://localhost:${port_of base 51}";
+    "\u{1b}]8;;${url}/\u{1b}\\\u{1b}[4;34m${url}\u{1b}[0m\u{1b}]8;;\u{1b}\\"
+  )
+
+// The text without the sequences that a terminal obeys. One of a link goes on until an
+// escape with \\, and one of a color until an m.
+let bare : str -> string / alloc, diverge, fail oom :=
+  | words -> text.split "\u{1b}" with_bare "" words
+
+let with_bare : string -> str -> string / alloc, fail oom :=
+  | so_far part when text.starts "]"  part -> so_far
+  | so_far part when text.starts "\\" part -> "${so_far}${behind "\\" part}"
+  | so_far part when text.starts "["  part -> "${so_far}${behind "m" part}"
+  | so_far part -> "${so_far}${part}"
+
+let behind : str -> str -> str :=
+  | stop part -> match text.cut stop part with
+    | some (_, rest) -> rest
+    | none           -> ""
+
+let same :
+  ref string -> ref string -> string -> u32 ->
+    () / alloc, diverge, fail oom, fs.read, fs.write, io :=
+  | top base title number -> (
+    let words := bare (string.view (shown top number));
+    check top "says the same with ${title}" (
+      mine base (string.view words)
+    ) "${all_ports}"
+  )
+
+// No line is wider than the terminal, and each page still has its whole address.
+let fits :
+  ref string -> ref string -> str -> u32 ->
+    () / alloc, diverge, fail oom, fs.read, fs.write, io :=
+  | top base columns number -> (
+    let words := bare (string.view (shown top number));
+    let wide  := text.lines wider 0 (string.view words);
+    let most  := u32.parse columns |> result.or_value 0;
+    check top "fits in ${columns} columns" (yes (20 < wide ∧ wide ≤ most)) "yes";
+    check top "cuts no address in ${columns} columns" (
+      text.lines (with_address base) "" (string.view words)
+    ) "${addresses}"
+  )
+
+let wider : u32 -> str -> u32 / diverge :=
+  | so_far line -> u32.greatest so_far (grapheme.columns line)
+
+// The last two digits of each address that ends where it should.
+let with_address : ref string -> string -> str -> string / alloc, diverge, fail oom :=
+  | base so_far line -> (
+    let front := "  http://localhost:${base}";
+    match text.drop_start (string.view front) line with
+      | none -> so_far
+      | some rest -> match text.cut " " rest with
+        | some (digits, _) -> "${so_far}${digits} "
+        | none             -> "${so_far}${rest} "
+  )
+
+// The pages from top to bottom.
+let addresses :
+  str :=
+  "01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 45 40 41 42 43 44 46 47 51 52 59 70 49 "
+
+// All the runs until here have asked a page once, and a port without one each time.
+let once :
+  ref string -> ref string -> () / alloc, diverge, fail oom, fs.read, fs.write, io :=
+  | top base -> (
+    check
+      top "asks a page once" "${asked top base 51}${asked top base 12}" "/ / /login ";
+    check top "asks a young server without a page each time" (asked top base 50) (
+      text.repeat 11 "/ "
+    )
+  )
+
+let asked : ref string -> ref string -> u32 -> string / alloc, fail oom, fs.read :=
+  | top base number -> read_all "${top}/asked/${port_of base number}"
+
+// From here on: one port.
+
+// What portusage tells about each port: the program, the page, the project, the branch,
+// whether other devices can connect, who is connected and what the server calls itself.
+let all_facts : str := """
+  41001  web.js: Garden plan, shop, main, this Mac, -, -
+  41002  web.js: Garden plan, shop, main, this Mac, -, -
+  41003  web.js: Garden plan, shop, main, network, -, -
+  41004  web.js: Garden plan, shop, main, network, -, -
+  41005  web.js: Garden plan, shop, main, this Mac, -, -
+  41006  web.js: a page without a title, shop, main, this Mac, -, -
+  41007  web.js: Slow page, shop, main, this Mac, -, -
+  41008  web.js: a page without a title, shop, main, this Mac, -, -
+  41009  web.js: Two reads, shop, main, this Mac, -, -
+  41010  web.js: a page without a title, shop, main, this Mac, -, -
+  41011  web.js: a page without a title, shop, main, this Mac, -, -
+  41012  web.js: Please log in, shop, main, this Mac, -, -
+  41013  web.js: Please log in, shop, main, this Mac, -, -
+  41014  web.js: a page without a title, shop, main, this Mac, -, -
+  41015  web.js: a page without a title, shop, main, this Mac, -, -
+  41016  web.js: a page without a title, shop, main, this Mac, -, -
+  41017  web.js: ared b, shop, main, this Mac, -, -
+  41018  web.js: Garden plan, shop, main, this Mac, -, -
+  41019  web.js: Garden plan, shop, main, this Mac, -, -
+  41020  web.js: no page (404), shop, main, this Mac, -, demo/1, tea
+  41021  web.js: no page (302), shop, main, this Mac, -, -
+  41022  web.js: no page (404), shop, main, this Mac, -, -
+  41023  web.js: no page (302), shop, main, this Mac, -, -
+  41024  web.js: not web, shop, main, this Mac, -, -
+  41025  web.js: not web, shop, main, this Mac, -, -
+  41026  web.js: no page (asks for https), shop, main, this Mac, -, -
+  41027  web.js: no answer, shop, main, this Mac, nc, -
+  41028  web.js: no answer, shop, main, network, nc, -
+  41040  my web server.js a: Garden plan, -, -, this Mac, -, -
+  41041  web.js cart: Garden plan, -, -, this Mac, -, -
+  41042  web.js: Garden plan, -, -, this Mac, -, -
+  41043  庭 é.js: Garden plan, -, -, this Mac, -, -
+  41044  web.js: 日本語のとても長い題名がここに入りますので途中で切れるはずですよね, shop/cart, fix/total, this Mac, -, -
+  41045  web.js: Garden plan, shop, main, this Mac, -, -
+  41046  web.js: Garden plan, loose, no branch, at 01234567, this Mac, -, -
+  41047  web.js: Garden plan, 庭 plan, -, this Mac, -, -
+  41048  teapot: no page (JSON), -, -, this Mac, -, -
+  41049  kettle: Garden plan, -, -, this Mac, -, -
+  41050  server.ts: no page (404), farm, -, this Mac, web.js, server.ts, demo/1, tea
+  41051  vite.js: Garden plan, farm, -, this Mac, index.js, -
+  41052  gallery: a page without a title, farm, -, this Mac, -, -
+  41053  server.ts: no page (503), farm, -, this Mac, -, -
+  41054  index.js: no page (JSON), farm, -, network, -, -
+  41055  worker.js mail: no answer, farm, -, this Mac, -, -
+  41056  worker.js stock: no answer, farm, -, network, -, -
+  41057  worker.js: no answer, farm, -, this Mac, -, -
+  41058  worker.js: no answer, farm, -, this Mac, -, -
+  41059  worker.js ready: Garden plan, farm, -, this Mac, -, -
+  41061  web.js: no page (JSON), mixed, -, this Mac, -, -
+  41062  web.js: no page (JSON), mixed, -, this Mac, -, -
+  41063  web.js: no page (JSON), twin, -, this Mac, -, -
+  41064  web.js: no page (JSON), twin, -, this Mac, -, -
+  41070  one.js: Garden plan, agents, -, this Mac, two.js, -
+  41071  two.js: no page (JSON), agents, -, network, -, -
+  41072  hand.js: no page (JSON), agents, -, this Mac, nc, -
+  41073  orphan.js: no page (JSON), agents, -, this Mac, -, -
+  41080  worker.js: no answer, fleet, -, this Mac, -, -
+  41081  worker.js: no answer, fleet, -, this Mac, -, -
+  41082  worker.js: no answer, fleet, -, this Mac, -, -
+  41083  worker.js: no page (JSON), fleet, -, this Mac, -, -
+  41084  worker.js: no page (JSON), fleet, -, this Mac, -, -
+  41085  worker.js: no page (JSON), fleet, -, this Mac, -, -
+  41086  worker.js: no page (JSON), fleet, -, this Mac, -, -
+  41087  worker.js: no page (JSON), fleet, -, this Mac, -, -
+
+  """
+
+let details :
+  ref string -> ref string ->
+    () / alloc, async, diverge, fail oom, fs.read, fs.write, io, process :=
+  | top base -> (
+    lanes top base 1 7;
+    check top "tells about each port" (facts_from top base 1 "") "${all_facts}";
+    check top "names the other port of a process" (
+      fact "also has" top 18
+    ) (port_of base 19);
+    check top "names a server that was started with it" (
+      fact "started with" top 63
+    ) (port_of base 64);
+    check top "names the program that started a server" (
+      fact "started by" top 1
+    ) "whole";
+    check top "asks for the page again" (asked top base 51) "/ / ";
+    check top "follows three redirects" (
+      yes (text.ends "/ /1 /2 /3 " (string.view (asked top base 21)))
+    ) "yes";
+    check top "does not put a line break into a request" (
+      yes (text.has "a" (string.view (asked top base 16)))
+    ) "no";
+    wrong_ports top base;
+    leaks top
+  )
+
+// Six at a time, each with every sixth port.
+let lanes :
+  ref string -> ref string -> u32 -> u32 ->
+    () / alloc, async, diverge, fail oom, process :=
+  | top base from stop when from + 1 < stop -> (
+    let first := future (lane top base from);
+    let rest  := future (lanes top base (from + 1) stop);
+    let _     := (join (first, rest)).await;
+    ()
+  )
+  | top base from _ -> lane top base from
+
+let lane :
+  ref string -> ref string -> u32 -> () / alloc, async, diverge, fail oom, process :=
+  | _ _ number when 99 < number -> ()
+  | top base number -> (
+    match has_port number with
+      | true  -> run_quietly (one_port top base number)
+      | false -> ();
+    lane top base (number + 6)
+  )
+
+let run_quietly : command -> () / alloc, async, fail oom, process :=
+  | start -> (
+    let _ := process.run start;
+    ()
+  )
+
+// Those that tell when they are ready, and the second ports of two servers.
+let has_port : u32 -> bool / diverge :=
+  | 19     -> true
+  | 58     -> true
+  | number -> servers.tells number
+
+let one_port : ref string -> ref string -> u32 -> command / alloc, diverge, fail oom :=
+  | top base number ->
+    portusage top base "${top}/home" "${no_terminal}"
+      |> with_argument (port_of base number)
+      |> with_output_to "${top}/told/${number}"
+
+let facts_from :
+  ref string -> ref string -> u32 -> string ->
+    string / alloc, diverge, fail oom, fs.read :=
+  | _ _ 100 so_far -> so_far
+  | top base number so_far -> (
+    let told := read_all "${top}/told/${number}";
+    let next := match text.cut "\n" (string.view told) with
+      | none            -> so_far
+      | some (first, _) -> "${so_far}${first}: ${facts_of (string.view told)}\n";
+    facts_from top base (number + 1) (
+      text.replace (string.view base) "410" (string.view next)
+    )
+  )
+
+let facts_of : str -> string / alloc, diverge, fail oom :=
+  | told -> (
+    let front :=
+      "${in_line "page" told}, ${in_line "project" told}, ${in_line "branch" told}";
+    "${front}, ${in_line "scope" told}, ${in_line "used by" told}, ${in_line "server" told}"
+  )
+
+// The fact of a name, or - without one.
+let in_line : str -> str -> string / alloc, diverge, fail oom :=
+  | name told -> (
+    let gap   := text.repeat (13 - str.len name) " ";
+    let front := "\n  ${name}${gap}";
+    match text.cut (string.view front) told with
+      | none -> "-"
+      | some (_, rest) -> match text.cut "\n" rest with
+        | some (value, _) -> "${value}"
+        | none            -> "${rest}"
+  )
+
+let fact : str -> ref string -> u32 -> string / alloc, diverge, fail oom, fs.read :=
+  | name top number -> in_line name (string.view (read_all "${top}/told/${number}"))
+
+let wrong_ports :
+  ref string -> ref string ->
+    () / alloc, async, diverge, fail oom, fs.write, io, process :=
+  | top base -> (
+    check top "ends with 1 for a port without a program" (
+      complaint top base "1"
+    ) "status 1: ^D\u{8}\u{8}portusage: nothing listens on port 1\r\n";
+    check top "ends with 2 for a number that is no port" (
+      complaint top base "65536"
+    ) "status 2: ^D\u{8}\u{8}usage: portusage [PORT | --help]\r\n"
+  )
+
+// What portusage says on its error stream. That gets lost unless it is a terminal too.
+let complaint :
+  ref string -> ref string -> str ->
+    string / alloc, async, diverge, fail oom, process :=
+  | top base word -> told (complaining top base word)
+
+let complaining :
+  ref string -> ref string -> str -> command / alloc, diverge, fail oom :=
+  | top base word -> (
+    let words := "-q /dev/null .work/whole TOP BASE ${word} 100";
+    program "/usr/bin/script"
+      |> servers.with_words top base (string.view words)
+      |> with_input_from "/dev/null"
+  )
+
+// Nothing that was printed or kept may have the secret of a command line, a path or a
+// character that a terminal obeys.
+let leaks : ref string -> () / alloc, diverge, fail oom, fs.read, fs.write, io :=
+  | top -> (
+    let all := everything top 0 (answers top);
+    check top "shows no secret of a command line" (
+      yes (text.has "s3cretValue" (string.view all))
+    ) "no";
+    check top "shows no path of a folder" (
+      yes (text.has "portusage-test" (string.view all))
+    ) "no";
+    check top "shows nothing that a terminal obeys" (
+      yes (text.split "\n" with_obeyed false (string.view all))
+    ) "no"
+  )
+
+let everything :
+  ref string -> u32 -> string -> string / alloc, diverge, fail oom, fs.read :=
+  | _ 100 so_far -> so_far
+  | top number so_far -> (
+    let seen := match number < 10 with
+      | true  -> bare (string.view (shown top number))
+      | false -> "";
+    everything top (number + 1) "${so_far}${read_all "${top}/told/${number}"}${seen}"
+  )
+
+let with_obeyed : bool -> str -> bool / diverge :=
+  | so_far line -> so_far ∨ obeyed 0 (str.bytes line)
+
+// Control characters but the tab of the file, those of C1, which start with c2, and
+// U+202E, which turns the direction of a line.
+let obeyed : u32 -> bytes -> bool / diverge :=
+  | at data when at < slice.len data -> (
+    match (data[at], byte (at + 1) data, byte (at + 2) data) with
+      | (226, 128, 174)          -> true
+      | (194, b, _) when b < 160 -> true
+      | (9, _, _)                -> obeyed (at + 1) data
+      | (127, _, _)              -> true
+      | (b, _, _) when b < 32    -> true
+      | _                        -> obeyed (at + 1) data
+  )
+  | _ _ -> false
+
+let byte : u32 -> bytes -> u8 :=
+  | at data when at < slice.len data -> data[at]
+  | _ _ -> 0
+
+// From here on: the file of answers, when a server starts again or the file is damaged.
+
+// The same ports after a new start of 51, which makes farm the newest project.
+let ports_later : str := """
+  🌐 Open in Browser:
+  ───────────────────
+    http://localhost:41051  Garden plan  farm  Ns
+    http://localhost:41052  gallery  farm  Ns
+    http://localhost:41059  Garden plan  farm  Ns
+    http://localhost:41001  Garden plan  shop  Ns
+    http://localhost:41002  Garden plan  shop  Ns
+    http://localhost:41003  Garden plan  shop  Ns  LAN
+    http://localhost:41004  Garden plan  shop  Ns  LAN
+    http://localhost:41005  Garden plan  shop  Ns
+    http://localhost:41006  web  shop  Ns
+    http://localhost:41007  Slow page  shop  Ns
+    http://localhost:41008  web  shop  Ns
+    http://localhost:41009  Two reads  shop  Ns
+    http://localhost:41010  web  shop  Ns
+    http://localhost:41011  web  shop  Ns
+    http://localhost:41012  Please log in  shop  Ns
+    http://localhost:41013  Please log in  shop  Ns
+    http://localhost:41014  web  shop  Ns
+    http://localhost:41015  web  shop  Ns
+    http://localhost:41016  web  shop  Ns
+    http://localhost:41017  ared b  shop  Ns
+    http://localhost:41018  Garden plan  shop  Ns
+    http://localhost:41019  Garden plan  shop  Ns
+    http://localhost:41045  Garden plan  shop  Ns
+    http://localhost:41040  Garden plan  no project  Ns
+    http://localhost:41041  Garden plan  no project  Ns
+    http://localhost:41042  Garden plan  no project  Ns
+    http://localhost:41043  Garden plan  no project  Ns
+    http://localhost:41044  日本語のとても長い題名がここに入ります…  shop/cart  Ns
+    http://localhost:41046  Garden plan  loose  Ns
+    http://localhost:41047  Garden plan  庭 plan  Ns
+    http://localhost:41070  Garden plan  agents  Ns  by Claude
+    http://localhost:41049  Garden plan
+
+  📦 Running in Background:
+  ─────────────────────────
+    farm  Ns
+      41050  search  server.ts  ← mixed web, server
+      41053  server  server.ts
+      41054 LAN  web  index.js
+      worker.js  mail 41055  stock 41056 LAN  worker 41057, 41058
+
+    twin  Ns
+      41063  web  web.js
+      41064  web  web.js
+
+    mixed
+      41061  web  web.js  Ns
+      41062  web  web.js  Ns
+
+    shop  Ns
+      web.js  web 41020, 41021, 41022, 41023, 41024, 41025, 41026, 41027, 41028 LAN
+
+    agents  Ns
+      41071 LAN  two  two.js  by Codex
+      41072  hand  hand.js  ← nc
+      41073  orphan  orphan.js
+
+    fleet  Ns
+      41083  worker  worker.js  by Codex
+      41084  worker  worker.js  by Codex
+      worker.js  worker 41080, 41081, 41082  by Claude
+      worker.js  worker 41085, 41086, 41087
+
+  💻 Mac and Apps:
+  ────────────────
+  """
+
+let pages_later :
+  str :=
+  "01 02 03 04 05 06 07 08 09 10 11 12 13 14 15 16 17 18 19 40 41 42 43 44 45 46 47 49 51 52 59 70 "
+
+let after_new_start :
+  ref string -> ref string ->
+    () / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, process :=
+  | top base -> (
+    run_quietly (stopping top);
+    let _     := fs.remove_file "${top}/asked/${port_of base 51}";
+    let again := future (servers.run_one "${top}" "${base}" 51);
+    let rest  := future (later top base);
+    (race (again, rest)).await
+  )
+
+let stopping : ref string -> command / alloc, fail oom :=
+  | top ->
+    program "/usr/bin/pkill"
+      |> with_argument "-9"
+      |> with_argument "-f"
+      |> with_argument "${top}/bin/node vite.js"
+
+let later :
+  ref string -> ref string ->
+    () / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, process :=
+  | top base -> (
+    until_there "${top}/asked/${port_of base 51}";
+    still top base "after a new start of a server" "${top}/home";
+    check top "asks a server again after its new start" (asked top base 51) "/ ";
+    check top "forgets the old process" (kept "\tpage\t" top base) "${pages_later}";
+    damages top base;
+    homes top base;
+    crowd top base
+  )
+
+// Whether a run says the same, whatever is wrong with its home.
+let still :
+  ref string -> ref string -> str -> string ->
+    () / alloc, async, diverge, fail oom, fs.write, io, process :=
+  | top base title home -> (
+    let output := plain top base home;
+    check top "shows all ports ${title}" (
+      mine base (string.view output)
+    ) "${ports_later}"
+  )
+
+let damages :
+  ref string -> ref string ->
+    () / alloc, async, diverge, fail oom, fs.read, fs.write, io, process :=
+  | top base -> (
+    let whole := answers top;
+    let _     := fs.write (file_of top) (bytes "\xff\xfe\x00\t\t\n\n9\t9");
+    mended top base "with a file that is no text";
+    let _ := fs.write_text (file_of top) (cut_in_title (string.view whole));
+    mended top base "with a title that was cut";
+    let _ := fs.write_text (file_of top) (planted (string.view whole));
+    mended top base "with an escape in a title"
+  )
+
+let file_of : ref string -> string / alloc, fail oom :=
+  | top -> "${top}/home/Library/Caches/portusage/answers"
+
+let cut_in_title : str -> string / alloc, fail oom :=
+  | whole -> match text.cut_last "den plan" whole with
+    | some (front, _) -> "${front}"
+    | none            -> ""
+
+let planted : str -> string / alloc, fail oom :=
+  | whole -> text.replace "\tGarden plan" "\tGarden \u{1b}]0;x\u{7}plan" whole
+
+let mended :
+  ref string -> ref string -> str ->
+    () / alloc, async, diverge, fail oom, fs.read, fs.write, io, process :=
+  | top base title -> (
+    still top base title "${top}/home";
+    let all := answers top;
+    check
+      top "writes a good file ${title}"
+      "${kept "\tpage\t" top base}${yes (text.has "\u{1b}" (string.view all))}"
+      "${pages_later}no"
+  )
+
+let homes :
+  ref string -> ref string ->
+    () / alloc, async, diverge, fail oom, fs.read, fs.write, io, process :=
+  | top base -> (
+    let folder := "${top}/home/Library/Caches/portusage";
+    let _      := fs.remove_file (file_of top);
+    let _      := fs.write_text "${folder}/answers.new" "left over";
+    still top base "with a new file left over" "${top}/home";
+    still top base "once more" "${top}/home";
+    check top "writes again after that" (names_in folder) "answers";
+    closed_folders top base;
+    other_homes top base
+  )
+
+let closed_folders :
+  ref string -> ref string ->
+    () / alloc, async, diverge, fail oom, fs.read, fs.write, io, process :=
+  | top base -> (
+    let folder := "${top}/home/Library/Caches/portusage";
+    let _      := fs.remove_file (file_of top);
+    let _      := fs.set_permissions 320 folder;
+    still top base "with a folder that takes no file" "${top}/home";
+    let _ := fs.set_permissions 448 folder;
+    let _ := fs.create_dir (file_of top);
+    still top base "with a folder in the place of the file" "${top}/home"
+  )
+
+let other_homes :
+  ref string -> ref string ->
+    () / alloc, async, diverge, fail oom, fs.read, fs.write, io, process :=
+  | top base -> (
+    still top base "without a home" "";
+    still top base "with a file as home" "${top}/clock";
+    let _ := fs.set_permissions 320 "${top}/closed home";
+    still top base "with a home that takes no folder" "${top}/closed home"
+  )
+
+// From here on: 200 more ports that never answer.
+
+let crowd :
+  ref string -> ref string ->
+    () / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, process :=
+  | top base -> (
+    let front  := front_of (string.view base);
+    let server := future (run_quietly (many top front));
+    let rest   := future (crowded top base front);
+    (race (server, rest)).await
+  )
+
+// The first two digits of a port. The crowd has those from 41200 on.
+let front_of : str -> string / alloc, fail oom :=
+  | base -> match str.slice 0 2 base with
+    | ok digits -> "${digits}"
+    | err _     -> ""
+
+let many : ref string -> ref string -> command / alloc, diverge, fail oom :=
+  | top front ->
+    program "${top}/bin/node"
+      |> servers.with_words top front "web.js says never on many port BASE200 top TOP"
+      |> in_directory "${top}/shop"
+
+let crowded :
+  ref string -> ref string -> ref string ->
+    () / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, process :=
+  | top base front -> (
+    until_crowded top front 200;
+    let calls  := crowd_allowed front 200 "${no_terminal}";
+    let start  := now ();
+    let output := told (portusage top base "${top}/other home" calls);
+    let took   := now () - start;
+    check
+      top "shows 200 more ports" "${crowd_in front (string.view output) 200 0}" "200";
+    check top "takes less than 4 seconds with them" (yes (took < 4000000000)) "yes"
+  )
+
+let until_crowded :
+  ref string -> ref string -> u32 -> () / alloc, async, diverge, fail oom, fs.read :=
+  | _ _ 400 -> ()
+  | top front number -> (
+    until_there "${top}/asked/${front}${number}";
+    until_crowded top front (number + 1)
+  )
+
+let crowd_allowed : ref string -> u32 -> string -> string / alloc, diverge, fail oom :=
+  | _ 400 so_far -> so_far
+  | front number so_far ->
+    crowd_allowed front (number + 1) "${so_far}${allowing "${front}${number}"}"
+
+let crowd_in : ref string -> str -> u32 -> u32 -> u32 / alloc, diverge, fail oom :=
+  | _ _ 400 found -> found
+  | front output number found -> (
+    let port := " ${front}${number}";
+    match text.has (string.view port) output with
+      | true  -> crowd_in front output (number + 1) (found + 1)
+      | false -> crowd_in front output (number + 1) found
+  )

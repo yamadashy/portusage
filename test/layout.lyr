@@ -1,0 +1,459 @@
+// Tests what the two views look like, to the column: the three sections for made-up ports
+// in terminals of several widths, and all that is known about one port.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(list, list.(cons, list, nil), num.u32, testing.(expect, it, suite), text)
+let env.(ask, command, detail, groups, lsof, ports)
+
+// A port on each line: its number, project, name, script, the value of --name, whether it
+// is open to other devices, who has started it, its age, a process that is connected, and
+// the title of its page. A - stands for nothing and a . for no page. app is a program
+// without a project. The number of a process is that of its port.
+let many : str := """
+  3000 shop web      web.js      -     -   -      400   -    Garden plan
+  3001 shop admin    admin.js    -     LAN claude 400   -    日本語のとても長い題名がここに入りますので途中で切れるはずですよね
+  3002 shop api      api.ts      -     -   -      400   3000 .
+  3003 shop payments payments.ts -     LAN codex  400   3200 .
+  3010 shop worker   worker.js   mail  -   -      400   -    .
+  3011 shop worker   worker.js   stock LAN -      400   -    .
+  3012 shop worker   worker.js   -     -   -      400   -    .
+  3013 shop worker   worker.js   -     -   -      400   -    .
+  3020 shop worker   worker.js   -     -   claude 400   -    .
+  3021 shop worker   worker.js   -     -   claude 400   -    .
+  3022 shop worker   worker.js   -     -   claude 400   -    .
+  3200 farm search   server.ts   -     -   -      30    -    .
+  3201 farm index    index.js    -     -   -      90000 9000 .
+  3300 -    notes    notes.py    -     -   -      7200  -    -
+  4000 app  Teapot   -           -     LAN -      10    -    .
+  4001 app  Teapot   -           -     -   -      10    -    .
+  4002 app  Kettle   -           -     LAN -      10    -    Is it hot?
+  """
+
+// A name, a script and a user that are longer than their columns.
+let long : str := """
+  3000 shop the-name-of-this-script-is-much-longer-than-forty-columns the-name-of-this-script.js - LAN claude 50 3001 .
+  3001 shop another-script-with-a-long-name another-script.js - - - 50 - .
+  """
+
+// One line of each sort, for the colors.
+let few : str := """
+  3000 shop web    web.js    - -   -      400 -    Garden plan
+  3001 shop admin  admin.js  - LAN claude 400 9000 .
+  3010 shop worker worker.js - -   codex  400 -    .
+  3011 shop worker worker.js - LAN codex  400 -    .
+  3012 shop worker worker.js - -   codex  400 -    .
+  4000 app  Teapot -         - LAN -      10  -    .
+  """
+
+let many_at_100 : str := """
+
+  🌐 Open in Browser:
+  ───────────────────
+    http://localhost:3000   Garden plan                                shop        6m
+    http://localhost:3001   日本語のとても長い題名がここに入ります…    shop        6m  LAN  by Claude
+    http://localhost:3300   notes                                      no project  2h
+    http://localhost:4002   Is it hot?                                 LAN
+
+  📦 Running in Background:
+  ─────────────────────────
+    farm
+      3200       search       server.ts                              30s
+      3201       index        index.js     ← Browser                  1d
+
+    shop  6m
+      3002       api          api.ts       ← Garden plan
+      3003  LAN  payments     payments.ts  ← farm search   by Codex
+      worker.js  mail 3010  stock 3011 LAN  worker 3012, 3013
+      worker.js  worker 3020, 3021, 3022   by Claude
+
+  💻 Mac and Apps:
+  ────────────────
+    Teapot 4000 LAN, 4001
+
+  """
+
+let many_at_60 : str := """
+
+  🌐 Open in Browser:
+  ───────────────────
+    http://localhost:3000
+      Garden plan               shop        6m
+    http://localhost:3001
+      日本語のとても長い題名…   shop        6m  LAN  by Claude
+    http://localhost:3300
+      notes                     no project  2h
+    http://localhost:4002
+      Is it hot?                LAN
+
+  📦 Running in Background:
+  ─────────────────────────
+    farm
+      3200       search       server.ts                    30s
+      3201       index        index.js     ← Browser        1d
+
+    shop  6m
+      3002       api          api.ts       ← Garden plan
+      3003  LAN  payments     ← farm search   by Codex
+      worker.js  mail 3010  stock 3011 LAN  worker 3012, 3013
+      worker.js  worker 3020, 3021, 3022   by Claude
+
+  💻 Mac and Apps:
+  ────────────────
+    Teapot 4000 LAN, 4001
+
+  """
+
+let many_at_40 : str := """
+
+  🌐 Open in Browser:
+  ───────────────────
+    http://localhost:3000
+      Garden plan     6m
+    http://localhost:3001
+      日本語のとて…   6m  LAN  by Claude
+    http://localhost:3300
+      notes           2h
+    http://localhost:4002
+      Is it hot?      LAN
+
+  📦 Running in Background:
+  ─────────────────────────
+    farm
+      3200       search                30s
+      3201       index                  1d
+
+    shop  6m
+      3002       api
+      3003  LAN  payments  by Codex
+      worker.js  mail 3010  stock 3011 LAN
+                 work… 3012, 3013
+      worker.js  work… 3020, 3021, 3022
+                 by Claude
+
+  💻 Mac and Apps:
+  ────────────────
+    Teapot 4000 LAN, 4001
+
+  """
+
+let long_at_100 : str := """
+
+  📦 Running in Background:
+  ─────────────────────────
+    shop  50s
+      3000  LAN  the-name-of-this-script-is-much-longer-…  the-name-of-th…  ← another-scr…   by Claude
+      3001       another-script-with-a-long-name           another-script.js
+
+  """
+
+let long_at_60 : str := """
+
+  📦 Running in Background:
+  ─────────────────────────
+    shop  50s
+      3000  LAN  the-name-of-this-script-is-much-…  by Claude
+      3001       another-script-with-a-long-n…
+
+  """
+
+let long_at_40 : str := """
+
+  📦 Running in Background:
+  ─────────────────────────
+    shop  50s
+      3000  LAN  the-name-of-…  by Claude
+      3001       another-script-with-a-lo…
+
+  """
+
+let few_in_colors : str := """
+
+  ^[1m🌐 Open in Browser:^[0m
+  ^[2m───────────────────^[0m
+    ^]8;;http://localhost:3000/^\\^[4;34mhttp://localhost:3000^[0m^]8;;^\\   Garden plan   shop  ^[2m6m^[0m
+
+  ^[1m📦 Running in Background:^[0m
+  ^[2m─────────────────────────^[0m
+    ^[1mshop^[0m  ^[2m6m^[0m
+      ^[34m3001^[0m  ^[33mLAN^[0m  admin        ^[2madmin.js^[0m  ^[35m← Browser^[0m   ^[33mby Claude^[0m
+      ^[2mworker.js^[0m  worker ^[34m3010^[0m, ^[34m3011^[0m ^[33mLAN^[0m, ^[34m3012^[0m   ^[33mby Codex^[0m
+
+  ^[1m💻 Mac and Apps:^[0m
+  ^[2m────────────────^[0m
+    Teapot ^[34m4000^[0m ^[33mLAN^[0m
+
+  """
+
+let main :=
+  | () -> with suite
+    with it "lays out three sections in 100 columns"
+      expect (shown false 100 many) "${many_at_100}"
+    with it "puts the title below the address in 60 columns"
+      expect (shown false 60 many) "${many_at_60}"
+    with it "leaves out columns in 40 columns"
+      expect (shown false 40 many) "${many_at_40}"
+    with it "cuts what is too long, and never a port or a mark"
+      expect (shown false 100 long) "${long_at_100}"
+      expect (shown false 60  long) "${long_at_60}"
+      expect (shown false 40  long) "${long_at_40}"
+    with it "is never wider than 100 columns"
+      expect (shown false 200 many) "${many_at_100}"
+      expect (shown false 200 long) "${long_at_100}"
+    with it "has colors and links in a terminal"
+      expect (shown true 100 few) "${few_in_colors}"
+    details ()
+
+// The view of all ports. An escape is shown as ^.
+let shown : bool -> u32 -> str -> string / alloc, diverge, fail oom :=
+  | colors columns table -> (
+    let seen := list.reverse (text.lines with_port nil table);
+    let runs := cons (client (), nil);
+    let all  := groups.shown colors columns (ref runs) (ref seen);
+    text.replace "\u{1b}" "^" (string.view all)
+  )
+
+let with_port :
+  list (ports.port, ask.answer) -> str ->
+    list (ports.port, ask.answer) / alloc, diverge, fail oom :=
+  | so_far ""   -> so_far
+  | so_far line -> (
+    let (number, line) := word line;
+    let (project, line) := word line;
+    let (name, line) := word line;
+    let (script, line) := word line;
+    let (called, line) := word line;
+    let (lan, line) := word line;
+    let (by, line) := word line;
+    let (age, line) := word line;
+    let (caller, title) := word line;
+    let number := read number;
+    let p      := ports.port (
+      number  := number,
+      pid     := number,
+      parent  := 1,
+      others  := nil,
+      what    := "${name}",
+      name    := "${name}",
+      script  := "${script}",
+      file    := "${script}",
+      called  := "${called}",
+      project := "${project_of project}",
+      branch  := "",
+      network := text.equal lan "LAN",
+      age     := read age,
+      started := "",
+      users   := "",
+      callers := callers_of (read caller),
+      places  := "",
+      way     := 4,
+      agent   := agent_of project by,
+    );
+    cons ((p, answer_of (text.trim title)), so_far)
+  )
+
+// The next word of a line, or "" for a -.
+let word : str -> (str, str) :=
+  | line -> match text.cut " " (text.trim_start line) with
+    | some ("-", rest) -> ("", rest)
+    | some found       -> found
+    | none             -> (line, "")
+
+let read : str -> u32 :=
+  | digits -> match u32.parse digits with
+    | ok n  -> n
+    | err _ -> 0
+
+let callers_of : u32 -> list u32 / alloc, fail oom :=
+  | 0   -> nil
+  | pid -> cons (pid, nil)
+
+let project_of : str -> str :=
+  | "app"   -> ""
+  | project -> project
+
+let agent_of : str -> str -> command.agent :=
+  | "app" _    -> command.no_server
+  | _ "claude" -> command.claude
+  | _ "codex"  -> command.codex
+  | _ _        -> command.nobody
+
+let answer_of : str -> ask.answer / alloc, fail oom :=
+  | "."   -> ask.without "no page (404)" "http"
+  | "-"   -> page ""
+  | title -> page title
+
+let page : str -> ask.answer / alloc, fail oom :=
+  | title ->
+    ask.answer (
+      page   := true,
+      title  := "${title}",
+      said   := "",
+      server := "",
+      scheme := "http"
+    )
+
+// A program that is connected and has no port.
+let client : () -> command.process / alloc, fail oom :=
+  | () ->
+    command.process (
+      pid     := 9000,
+      parent  := 1,
+      age     := 5,
+      started := "",
+      what    := "Browser",
+      name    := "Browser",
+      script  := "",
+      file    := "",
+      called  := "",
+      runtime := false,
+      app     := true,
+      folder  := "",
+      agent   := command.nobody,
+    )
+
+// From here on: one port. A web server with a worker, which has two ports and two
+// connections, and another server of the same second.
+let open_files : str := """
+  p501
+  cnode
+  fcwd
+  n/absent/shop
+  f20
+  tIPv4
+  n127.0.0.1:3000
+  TST=LISTEN
+  f21
+  tIPv6
+  n[::1]:3000
+  TST=LISTEN
+  f22
+  tIPv4
+  n*:3001
+  TST=LISTEN
+  p502
+  cnode
+  fcwd
+  n/absent/shop
+  f20
+  tIPv4
+  n127.0.0.1:3000
+  TST=LISTEN
+  f23
+  tIPv4
+  n127.0.0.1:3000->127.0.0.1:50001
+  TST=ESTABLISHED
+  f24
+  tIPv4
+  n192.0.2.1:3000->192.0.2.7:50002
+  TST=ESTABLISHED
+  p503
+  cnode
+  fcwd
+  n/absent/shop
+  f20
+  tIPv6
+  n*:3002
+  TST=LISTEN
+  p504
+  ccurl
+  fcwd
+  n/
+  f5
+  tIPv4
+  n127.0.0.1:50001->127.0.0.1:3000
+  TST=ESTABLISHED
+  f6
+  tIPv4
+  n127.0.0.1:3001->192.0.2.9:443
+  TST=ESTABLISHED
+
+  """
+
+let running : str := """
+  500   1 02:00 Thu Dec 31 21:00:00 2026     -zsh
+  501 500 01:40 Thu Dec 31 21:00:20 2026     node /absent/web.js
+  502 501 01:39 Thu Dec 31 21:00:21 2026     node /absent/worker.js
+  503 500 01:40 Thu Dec 31 21:00:20 2026     node /absent/api.js
+  504   1 00:03 Thu Dec 31 21:01:57 2026     curl localhost:3000
+
+  """
+
+let all_of_3000 : str := """
+  3000  node
+
+    page         Garden plan
+    open         http://localhost:3000/
+    pid          502, 501
+    started      Thu Dec 31 21:00:20 2026, 1m ago
+    started by   zsh
+    also has     3001
+    started with 3002
+    listens at   127.0.0.1:3000, [::1]:3000
+    scope        this Mac
+    used by      other device, curl
+
+  """
+
+let all_of_3001 : str := """
+  3001  node
+
+    page         not web
+    pid          501
+    started      Thu Dec 31 21:00:20 2026, 1m ago
+    started by   zsh
+    also has     3000
+    started with 3002
+    listens at   *:3001
+    scope        network
+    used by      -
+
+  """
+
+let all_of_3002 : str := """
+  3002  node
+
+    page         no page (404)
+    open         http://localhost:3002/
+    pid          503
+    started      Thu Dec 31 21:00:20 2026, 1m ago
+    started by   zsh
+    started with 3000, 3001
+    listens at   *:3002
+    scope        network
+    used by      -
+
+  """
+
+let details :=
+  | () -> (
+    with it "tells all about a port"
+      expect (detail_of 3000 (page "Garden plan")) "${all_of_3000}";
+    with it "tells about a port without a page"
+      expect (detail_of 3001 (ask.without "not web" "")) "${all_of_3001}"
+      expect (detail_of 3002 (ask.without "no page (404)" "http")) "${all_of_3002}"
+  )
+
+let detail_of :
+  u32 -> ask.answer -> string / alloc, diverge, fail oom, fs.read, state :=
+  | number seen -> (
+    let (sockets, links, known) := lsof.read open_files;
+    let runs := command.read running (ref known);
+    let all  := ports.known sockets (ref links) (ref runs);
+    told number (ref all) (ref all) (ref runs) (ref seen)
+  )
+
+let told :
+  u32 -> ref (list ports.port) -> ref (list ports.port) -> ref (list command.process) ->
+    ref ask.answer -> string / alloc, diverge, fail oom :=
+  | _ nil _ _ _ -> "nothing"
+  | number (cons (p, _)) all runs seen when p.number = number ->
+    detail.shown all runs p seen
+  | number (cons (_, rest)) all runs seen -> told number rest all runs seen

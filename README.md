@@ -62,13 +62,13 @@ Each server is asked once, and the answer is remembered in `~/Library/Caches/por
 
 ## Test
 
-With Python 3.10 or later:
+In the shell that has built Portusage:
 
 ```sh
-python3 test/test.py .work/portusage
+"$lyr" run test/run.lyr -- "$lyr"
 ```
 
-The test starts its own servers and contacts no others.
+This builds Portusage and its tests and runs them, which takes half a minute. The tests are written in Lyren too. They start their own servers and contact no others.
 
 ## License
 

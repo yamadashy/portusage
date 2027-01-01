@@ -1,0 +1,399 @@
+// Tests the parts that read: the answer of a server, the title of a page, what lsof and
+// ps print, and the file of answers. Nothing here starts a program or asks a port.
+let env.core.(
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  text.(bytes, str, string),
+)
+let env.std.(
+  host.(exit),
+  list,
+  list.(cons, list, nil),
+  testing.(expect, it, suite),
+  text,
+)
+let env.(ask, command, label, lsof, memory, ports, reply, title, words)
+
+let main :=
+  | () -> with suite
+    titles ()
+    texts ()
+    answers ()
+    lengths ()
+    redirects ()
+    sockets ()
+    processes ()
+    remembered ()
+    ages ()
+
+// From here on: pages.
+
+let titles :=
+  | () -> (
+    with it "finds the title of a page"
+      expect (
+        title_in "<html><head><title>Garden plan</title></head></html>"
+      ) "Garden plan"
+      expect (title_in "<HTML><TITLE>Loud</TITLE>") "Loud"
+      expect (
+        title_in "<title data-x='a > b' lang=en>With attributes</title>"
+      ) "With attributes"
+      expect (
+        title_in "<title>\n   Over\r\n\t several\n lines\n</title>"
+      ) "Over several lines";
+    with it "leaves out titles that are not that of the page"
+      expect (title_in "<!-- <title>old</title> --><title>new</title>")         "new"
+      expect (title_in "<svg><title>icon</title></svg><title>new</title>")      "new"
+      expect (title_in "<script>'<title>s</title>'</script><title>new</title>") "new"
+      expect (title_in "<style><title>s</title></style><title>new</title>")     "new"
+      expect (title_in "<titles>no</titles>") "none";
+    with it "finds no title that has not ended"
+      expect (title_in "<title>Never do") "none"
+      expect (title_in "<title") "none"
+      expect (title_in "") "none"
+  )
+
+let title_in : str -> string / alloc, diverge, fail oom, state :=
+  | page -> match title.find_title 0 (str.bytes page) with
+    | some found -> label.of_html found
+    | none       -> "none"
+
+let texts :=
+  | () -> (
+    with it "reads entities once"
+      expect (
+        label.of_html (bytes "Tom &amp; Ann &lt;3 &quot;x&quot; &#39;y&#x27;")
+      ) "Tom & Ann <3 \"x\" 'y'"
+      expect (label.of_html (bytes "&amp;lt; &nope; R&D")) "&lt; &nope; R&D";
+    with it "takes out what a terminal would obey"
+      expect (label.of_html (bytes "a\x1b[31mred\x1b[0m \x1b]0;owned\x07b")) "ared b"
+      expect (label.of_html (bytes "b&#27;[2J\xc2\x9b1mc\x00\x08\xe2\x80\xaed")) "bcd";
+    with it "shows a byte that is no UTF-8 as one"
+      expect (label.of_html (bytes "Caf\xe9 menu")) "Caf\u{fffd} menu";
+    with it "cuts a text to columns and not to letters"
+      expect (label.fit 11 "Garden plan")  "Garden plan"
+      expect (label.fit 10 "Garden plan")  "Garden pl…"
+      expect (label.fit 8  "Garden plan")  "Garden…"
+      expect (label.fit 7  "日本語の題名") "日本語…"
+      expect (label.fit 8  "日本語の題名") "日本語…"
+  )
+
+let answers :=
+  | () -> (
+    with it "knows a page by its status and its type"
+      expect (said html "<title>Garden plan</title>") "page Garden plan"
+      expect (said html "<p>hello</p>")     "page "
+      expect (said html "<title> </title>") "page "
+      expect (said "HTTP/1.0 200 OK" "<title>x</title>") "page x"
+      expect (said "HTTP/1.0 200 OK" "hello") "no page (no type)";
+    with it "says what came instead of a page"
+      expect (
+        said "HTTP/1.1 200 OK\r\nContent-Type: application/json" "{}"
+      ) "no page (JSON)"
+      expect (
+        said "HTTP/1.1 200 OK\r\nContent-Type: text/plain" "<title>no</title>"
+      ) "no page (plain text)"
+      expect (
+        said "HTTP/1.1 404 Not Found\r\nContent-Type: text/html" "<title>no</title>"
+      ) "no page (404)"
+      expect (
+        said "HTTP/1.1 503 Busy\r\nContent-Type: text/plain" "busy"
+      ) "no page (503)"
+      expect (said "HTTP/1.0 302 Found\r\nContent-Type: text/html" "") "no page (302)";
+    with it "knows what is not the web"
+      expect (judged "SSH-2.0-test\r\n") "not web"
+      expect (judged "")    "not web"
+      expect (judged "HTT") "not web"
+      expect (judged "HTTP/1.0 200 OK") "";
+    let far := "${text.repeat 40000 " "}<title>The real one</title>";
+    with it "finds a title far behind"
+      expect (said html (string.view far)) "page The real one";
+    with it "names the server"
+      expect (server_in "Server: demo/1\r\nX-Powered-By: tea") "demo/1, tea"
+      expect (server_in "X-Powered-By: tea") "tea"
+      expect (server_in "Content-Length: 0") ""
+  )
+
+let html : str := "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8"
+
+let said : str -> str -> string / alloc, diverge, fail oom, state :=
+  | head body -> (
+    let whole := "${head}\r\n\r\n${body}";
+    judged (string.view whole)
+  )
+
+let judged : str -> string / alloc, diverge, fail oom, state :=
+  | data -> (
+    let r := reply.of (str.bytes data);
+    match r.page with
+      | true  -> "page ${r.title}"
+      | false -> r.said
+  )
+
+let server_in : str -> string / alloc, diverge, fail oom, state :=
+  | fields -> (
+    let whole := "HTTP/1.0 404 No\r\n${fields}\r\n\r\n";
+    let r     := reply.of (str.bytes (string.view whole));
+    r.server
+  )
+
+let lengths :=
+  | () -> with it "knows how much of an answer to read"
+    expect (worth "HTTP/1.0 200 OK\r\nContent-Type: te") "0"
+    expect (worth "HTTP/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n")   "65536"
+    expect (worth "HTTP/1.0 200 OK\r\nContent-Length: 13\r\n\r\n")        "52"
+    expect (worth "HTTP/1.0 200 OK\r\nContent-Type: image/png\r\n\r\n")   "1"
+    expect (worth "HTTP/1.0 404 Not Found\r\nContent-Length: 13\r\n\r\n") "1"
+    expect (worth "SSH-2.0-test\r\n") "1"
+
+let worth : str -> string / alloc, diverge, fail oom :=
+  | data -> "${reply.worth (str.bytes data)}"
+
+let redirects :=
+  | () -> (
+    with it "follows a redirect within the port"
+      expect (target "/" "/login") "/login"
+      expect (target "/" "http://localhost:3000/a/b") "/a/b"
+      expect (target "/a/b" "c?x=1#top") "/a/c?x=1"
+      expect (target "/a/c?x=1" "//127.0.0.1:3000/login") "/login"
+      expect (target "/a" "?x=1") "/a?x=1"
+      expect (target "/" "http://[::1]:3000") "/";
+    with it "does not follow one to another place"
+      expect (target "/" "https://example.com/") "leaves"
+      expect (target "/" "http://example.com/")  "leaves"
+      expect (target "/" "http://localhost:1/")  "leaves"
+      expect (target "/" "http://localhost/")    "leaves"
+      expect (target "/" "mailto:someone")       "leaves";
+    with it "does not follow one that would change the request"
+      expect (target "/" "/a HTTP/1.0\rX: y") "leaves"
+      expect (target "/" "/caf\u{e9}") "leaves";
+    with it "stays without a target"
+      expect (target "/" "") "stays"
+  )
+
+let target : str -> str -> string / alloc, diverge, fail oom :=
+  | path place -> (
+    let head := "HTTP/1.1 302 Found\r\nLocation: ${place}\r\n\r\n";
+    match reply.target_of 3000 path (str.bytes (string.view head)) with
+      | reply.stays     -> "stays"
+      | reply.leaves    -> "leaves"
+      | reply.goes next -> next
+  )
+
+// From here on: what lsof and ps print.
+
+let open_files : str := """
+  p501
+  cnode
+  fcwd
+  tDIR
+  n/code/shop
+  f20
+  tIPv6
+  n*:3000
+  TST=LISTEN
+  TQR=0
+  f21
+  tIPv4
+  n127.0.0.1:3000->127.0.0.1:50123
+  TST=ESTABLISHED
+  f22
+  tIPv6
+  n[::ffff:127.0.0.1]:3000->[::ffff:127.0.0.1]:50124
+  TST=ESTABLISHED
+  p502
+  cPython
+  fcwd
+  n/code/庭 plan
+  f5
+  tIPv4
+  n127.0.0.1:8000
+  TST=LISTEN
+  f6
+  tIPv6
+  n[::1]:8000
+  TST=LISTEN
+  f7
+  tIPv4
+  n127.0.0.1:50200->127.0.0.1:9
+  TST=CLOSE_WAIT
+
+  """
+
+let sockets :=
+  | () -> (
+    let (open, links, known) := lsof.read open_files;
+    with it "reads the ports of lsof"
+      expect (
+        list.look with_socket "" (ref open)
+      ) "8000 502 6 [::1]\n8000 502 4 127.0.0.1\n3000 501 6 *\n";
+    with it "reads the connections of lsof"
+      expect (
+        list.look with_link "" (ref links)
+      ) "501 3000 127.0.0.1:3000 127.0.0.1:50124\n501 3000 127.0.0.1:3000 127.0.0.1:50123\n";
+    with it "reads the folders of lsof"
+      expect (
+        list.look with_folder "" (ref known)
+      ) "502 Python /code/庭 plan\n501 node /code/shop\n"
+  )
+
+let with_socket : string -> ref lsof.socket -> string / alloc, fail oom :=
+  | so_far s -> (
+    let family := match s.family with
+      | lsof.v4 -> "4"
+      | lsof.v6 -> "6";
+    "${so_far}${s.port} ${s.pid} ${family} ${s.host}\n"
+  )
+
+let with_link : string -> ref lsof.link -> string / alloc, fail oom :=
+  | so_far l -> "${so_far}${l.pid} ${l.port} ${l.near} ${l.far}\n"
+
+let with_folder : string -> ref lsof.process -> string / alloc, fail oom :=
+  | so_far p -> "${so_far}${p.pid} ${p.name} ${p.folder}\n"
+
+// The start has one blank more before a day below 10. No file of these paths is there.
+let running : str := """
+    501     1       40 Fri Jan  1 21:00:00 2027     node /absent/web.js --key=s3cret
+    502   501    01:40 Thu Dec 31 21:00:00 2026     /absent/python3 -m http.server 8000 --name shop s3cret
+    503   502 02:00:05 Thu Dec 31 21:00:00 2026     /absent/claude --resume s3cret
+    504   503 06-01:00:00 Thu Dec 31 21:00:00 2026     /Absent/LongNamedApp.app/Contents/MacOS/LongNamedApp -x
+    505     1       05 Thu Dec 31 21:00:00 2026     -zsh
+    506     1       05 Thu Dec 31 21:00:00 2026     /Absent/Claude.app/Contents/MacOS/Claude
+
+  """
+
+let named : str := """
+  p501
+  cnode
+  p502
+  cpython3.12
+  p503
+  c2.0.1
+  p504
+  cLongNamedApp Hel
+  p506
+  cClaude
+
+  """
+
+let processes :=
+  | () -> (
+    let (_, _, known) := lsof.read named;
+    let found := list.reverse (command.read running (ref known));
+    with it "reads the processes of ps"
+      expect (list.look with_process "" (ref found)) """
+        501 1 40 'Fri Jan  1 21:00:00 2027' node, node
+        502 501 100 'Thu Dec 31 21:00:00 2026' http.server shop, http.server
+        503 502 7205 'Thu Dec 31 21:00:00 2026' 2.0.1, 2.0.1 by Claude
+        504 503 522000 'Thu Dec 31 21:00:00 2026' LongNamedApp, LongNamedApp
+        505 1 5 'Thu Dec 31 21:00:00 2026' zsh, zsh
+        506 1 5 'Thu Dec 31 21:00:00 2026' Claude, Claude
+
+        """
+  )
+
+let with_process : string -> ref command.process -> string / alloc, fail oom :=
+  | so_far p -> (
+    let mark := match command.by p.agent with
+      | ""          -> ""
+      | "by Claude" -> " by Claude"
+      | _           -> " by another one";
+    "${so_far}${p.pid} ${p.parent} ${p.age} '${p.started}' ${p.what}, ${p.name}${mark}\n"
+  )
+
+// From here on: the file of answers.
+
+let start : str := "Fri Jan  1 21:00:00 2027"
+
+let remembered :=
+  | () -> (
+    with it "keeps a page at once"
+      expect (
+        kept 1 (page "Garden plan")
+      ) "3000\t501\tFri Jan  1 21:00:00 2027\tpage\tGarden plan\n";
+    with it "keeps another answer from 30 seconds on"
+      expect (kept 29 (ask.without "no page (404)" "http")) ""
+      expect (
+        kept 30 (ask.without "no page (404)" "http")
+      ) "3000\t501\tFri Jan  1 21:00:00 2027\tno page (404)\t\n";
+    with it "knows the answer of the same process"
+      expect (recalled "3000\t501\t${start}\tpage\tGarden plan\n") "page Garden plan"
+      expect (
+        recalled "3000\t501\t${start}\tpage\tGarden plan\tmore\n"
+      ) "page Garden plan"
+      expect (recalled "3000\t501\t${start}\tno page (404)\t\n") "no page (404)"
+      expect (
+        recalled "x\ty\n\n3000\t501\t${start}\tpage\tGarden plan\n"
+      ) "page Garden plan"
+      expect (recalled "3000\t501\t${start}\tpage\ta\u{1b}]0;x\u{7}b\n") "page ab";
+    with it "asks again after a new start or for a line that is not whole"
+      expect (recalled "3000\t502\t${start}\tpage\tGarden plan\n")       "asks"
+      expect (recalled "3001\t501\t${start}\tpage\tGarden plan\n")       "asks"
+      expect (recalled "3000\t501\tFri Jan  1 21:00:01 2027\tpage\tx\n") "asks"
+      expect (recalled "3000\t501\t${start}\tpage\tGarden p")     "asks"
+      expect (recalled "3000\t501\t${start}\tpage Garden plan\n") "asks"
+      expect (recalled "") "asks"
+  )
+
+let page : string -> ask.answer :=
+  | name ->
+    ask.answer (page := true, title := name, said := "", server := "", scheme := "http")
+
+let port_of : u32 -> ports.port / alloc, fail oom :=
+  | age ->
+    ports.port (
+      number  := 3000,
+      pid     := 501,
+      parent  := 1,
+      others  := nil,
+      what    := "web.js",
+      name    := "web",
+      script  := "web.js",
+      file    := "/code/web.js",
+      called  := "",
+      project := "shop",
+      branch  := "",
+      network := false,
+      age     := age,
+      started := "${start}",
+      users   := "",
+      callers := nil,
+      places  := "",
+      way     := 4,
+      agent   := command.nobody,
+    )
+
+let kept : u32 -> ask.answer -> string / alloc, diverge, fail oom, state :=
+  | age seen -> (
+    let old  := memory.read "";
+    let runs := no_process ();
+    let all  := cons ((port_of age, seen), nil);
+    memory.renewed (ref old) (ref runs) (ref all)
+  )
+
+let no_process : () -> list command.process :=
+  | () -> nil
+
+let recalled : string -> string / alloc, diverge, fail oom, state :=
+  | file -> (
+    let known := memory.read (string.view file);
+    let p     := port_of 1;
+    match memory.answer_of (ref p) (ref known) with
+      | none   -> "asks"
+      | some a -> match a.page with
+        | true  -> "page ${a.title}"
+        | false -> a.said
+  )
+
+let ages :=
+  | () -> with it "says an age in one unit"
+    expect (words.age 59)     "59s"
+    expect (words.age 60)     "1m"
+    expect (words.age 3599)   "59m"
+    expect (words.age 3600)   "1h"
+    expect (words.age 86399)  "23h"
+    expect (words.age 172800) "2d"

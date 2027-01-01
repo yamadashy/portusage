@@ -1,0 +1,277 @@
+// A server of the test. It is copied to the names that portusage is to see, such as node,
+// and takes its arguments as a runtime does, with a script first that it never reads:
+//
+//   node web.js says hop on six port 41012 top /tmp/folder
+//
+// That listens at port 41012 of ::1, says what stands below for hop, and writes each path
+// that it is asked for to the file asked/41012 of the folder.
+//
+//   claude - starts 80 83 base 410 top /tmp/folder
+//
+// That runs the servers 80, 81 and 82 of test/servers.lyr, as an agent does.
+let env.core.(
+  bool.(true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, arena, mut, ref),
+  num.(u8, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  task.(async, future, join, race),
+  text.(bytes, str, string),
+)
+let env.std.(fs, host.(argument), net.tcp, num.u32, option, text, vec)
+let env.servers
+let env.servers.(pause)
+
+// It ends by itself after two minutes, in case that nobody stops it.
+let main :
+  () -> () / alloc, async, diverge, fail oom, fs.write, io, net, process, state :=
+  | () -> (race (future (work ()), future (pause 120000))).await
+
+let work :
+  () -> () / alloc, async, diverge, fail oom, fs.write, io, net, process, state :=
+  | () -> match string.view (value_of "starts") with
+    | ""    -> serve ()
+    | first -> (
+      let stop := behind "starts" 2 1;
+      let stop := read (string.view stop);
+      servers.crew true (value_of "top") (value_of "base") (read first) stop
+    )
+
+// The argument behind a word, or "".
+let value_of : str -> string / diverge, io :=
+  | word -> behind word 1 1
+
+// The argument so many places behind a word, from an argument on.
+let behind : str -> u32 -> u32 -> string / diverge, io :=
+  | word far at -> match argument at with
+    | none -> ""
+    | some found when text.equal (string.view found) word -> (
+      argument (at + far) |> option.or_value ""
+    )
+    | _                                                   -> behind word far (at + 1)
+
+let read : str -> u32 :=
+  | digits -> match u32.parse digits with
+    | ok n  -> n
+    | err _ -> 0
+
+// From here on: the ports.
+
+// A server that calls another one holds that connection while it listens.
+let serve : () -> () / alloc, async, diverge, fail oom, fs.write, io, net, state :=
+  | () -> (
+    let says := value_of "says";
+    let top  := value_of "top";
+    let port := read (string.view (value_of "port"));
+    let call := read (string.view (value_of "call"));
+    let on   := value_of "on";
+    let _    := (
+      join (future (calls call), future (listens (string.view on) says top port))
+    ).await;
+    ()
+  )
+
+let listens :
+  str -> string -> string -> u32 ->
+    () / alloc, async, diverge, fail oom, fs.write, net, state :=
+  | "six" says top port  -> door "::1"     says top port
+  | "all" says top port  -> door "0.0.0.0" says top port
+  | "dual" says top port -> door "::"      says top port
+  | "both" says top port -> (
+    let four := future (door "127.0.0.1" "${says}" "${top}" port);
+    let six  := future (door "::1" "${says}" "${top}" port);
+    let _    := (join (four, six)).await;
+    ()
+  )
+  | "two" says top port  -> doors says top port (port + 2)
+  | "many" says top port -> doors says top port (port + 200)
+  | _ says top port -> door "127.0.0.1" says top port
+
+// One port after another, up to the last one. Halves keep the calls shallow.
+let doors :
+  string -> string -> u32 -> u32 ->
+    () / alloc, async, diverge, fail oom, fs.write, net, state :=
+  | says top from stop when from + 1 < stop -> (
+    let middle := from + ((stop - from) >> 1);
+    let first  := future (doors "${says}" "${top}" from   middle);
+    let later  := future (doors "${says}" "${top}" middle stop);
+    let _      := (join (first, later)).await;
+    ()
+  )
+  | says top port _ -> door "127.0.0.1" says top port
+
+let door :
+  string -> string -> string -> u32 ->
+    () / alloc, async, diverge, fail oom, fs.write, net, state :=
+  | host says top port -> (
+    let asked := "${top}/asked/${port}";
+    let _     := tcp.listen host port (opened says asked port);
+    ()
+  )
+
+// The empty file tells the test that this port is ready.
+let opened :
+  string -> string -> u32 -> ref tcp.listener ->
+    () / alloc, async, diverge, fail oom, fs.write, net, state :=
+  | says asked port at -> (
+    let _ := fs.append_text asked "";
+    seats (ref says) (ref asked) port 16 at
+  )
+
+// So many callers are served at the same time.
+let seats :
+  ref string -> ref string -> u32 -> u32 -> ref tcp.listener ->
+    () / alloc, async, diverge, fail oom, fs.write, net, state :=
+  | says asked port count at when 1 < count -> (
+    let half  := count >> 1;
+    let first := future (seats says asked port half at);
+    let later := future (seats says asked port half at);
+    let _     := (join (first, later)).await;
+    ()
+  )
+  | says asked port _ at -> seat says asked port at
+
+let seat :
+  ref string -> ref string -> u32 -> ref tcp.listener ->
+    () / alloc, async, diverge, fail oom, fs.write, net, state :=
+  | says asked port at -> (
+    let _ := tcp.accept at (answer says asked port);
+    seat says asked port at
+  )
+
+let calls : u32 -> () / alloc, async, diverge, fail oom, net, state :=
+  | 0    -> ()
+  | port -> match tcp.connect "127.0.0.1" port held with
+    | ok _  -> ()
+    | err _ -> (
+      pause 20;
+      calls port
+    )
+
+// Wait until the other side hangs up.
+let held : ref tcp.stream -> () / alloc, async, diverge, fail oom, net, state :=
+  | peer -> match string.view (heard peer) with
+    | "" -> ()
+    | _  -> held peer
+
+// The next bytes as a text, or "" at the end.
+let heard : ref tcp.stream -> string / alloc, async, fail oom, net, state :=
+  | peer -> (
+    let desk := arena 9000;
+    let data := mut (vec.empty_in desk ());
+    match tcp.read_into peer 4000 data with
+      | err _ -> ""
+      | ok 0  -> ""
+      | ok _  -> match str.from_utf8 (vec.view data) with
+        | ok known -> "${known}"
+        | err _    -> "no text"
+  )
+
+// From here on: what a server says.
+
+let answer :
+  ref string -> ref string -> u32 -> ref tcp.stream ->
+    () / alloc, async, diverge, fail oom, fs.write, net, state :=
+  | says asked port peer -> match string.view says with
+    | "closes" -> ()
+    | "banner" -> (
+      send "SSH-2.0-test\r\n" peer;
+      held peer
+    )
+    | "secure" -> greet (string.view (heard peer)) peer
+    | says     -> match text.cut " " (string.view (heard peer)) with
+      | none -> ()
+      | some (_, rest) -> match text.cut " " rest with
+        | none -> ()
+        | some (path, _) -> (
+          let _ := fs.append_text asked "${path} ";
+          reply says path port peer
+        )
+
+// What a server of TLS does, up to the first bytes of its greeting: it hangs up on a
+// request in the clear. The greeting of a caller is no text.
+let greet : str -> ref tcp.stream -> () / alloc, async, diverge, fail oom, net :=
+  | "no text" peer -> send "\u{16}\u{3}\u{3}" peer
+  | _ _            -> ()
+
+let send : string -> ref tcp.stream -> () / async, diverge, net :=
+  | words peer -> (
+    let _ := tcp.write peer (str.bytes (string.view words));
+    ()
+  )
+
+// Those that end with held leave the connection open.
+let reply :
+  str -> str -> u32 -> ref tcp.stream ->
+    () / alloc, async, diverge, fail oom, net, state :=
+  | _ "/login" _ peer   -> send (page "<title>Please log in</title>") peer
+  | "normal" _ _ peer   -> send (page "<title>Garden plan</title>")   peer
+  | "untitled" _ _ peer -> send (page "<p>hello</p>") peer
+  | "japanese" _ _ peer ->
+    send (
+      page
+        "<title>日本語のとても長い題名がここに入りますので途中で切れるはずですよね</title>"
+    ) peer
+  | "escape" _ _ peer   ->
+    send (page "<title>a\u{1b}[31mred\u{1b}[0m \u{1b}]0;owned\u{7}b</title>") peer
+  | "endless" _ _ peer  -> send (page (string.view (text.repeat 300000 "x"))) peer
+  | "slow" _ _ peer     -> (
+    send (page "<title>Slow") peer;
+    pause 500;
+    send " page</title>" peer
+  )
+  | "split" _ _ peer    -> (
+    send "HTT" peer;
+    pause 50;
+    send "P/1.0 200 OK\r\nContent-Type: text/html\r\n\r\n<ti" peer;
+    pause 50;
+    send "tle>Two reads</ti" peer;
+    pause 50;
+    send "tle>" peer
+  )
+  | "half" _ _ peer     -> (
+    send (page "<title>Never do") peer;
+    held peer
+  )
+  | "keeps" _ _ peer    -> (
+    send
+      "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 13\r\n\r\n<p>hello</p>\n"
+      peer;
+    held peer
+  )
+  | "json" _ _ peer     -> send (other "200 OK" "application/json" "") peer
+  | "broken" _ _ peer   -> send (other "503 Busy" "text/plain" "") peer
+  | "missing" _ _ peer  ->
+    send (
+      other "404 Not Found" "text/html" "Server: demo/1\r\nX-Powered-By: tea\r\n"
+    ) peer
+  | "nowhere" _ _ peer  -> send (other "302 Found" "text/html" "") peer
+  | "hop" _ _ peer       -> send (moved "/login") peer
+  | "hops" "/" port peer -> send (moved "http://localhost:${port}/a/b") peer
+  | "hops" "/a/b" _ peer -> send (moved "c?x=1#top") peer
+  | "hops" _ port peer   -> send (moved "//127.0.0.1:${port}/login") peer
+  | "far" "/" _ peer     -> send (moved "/1")     peer
+  | "far" "/1" _ peer    -> send (moved "/2")     peer
+  | "far" "/2" _ peer    -> send (moved "/3")     peer
+  | "far" _ _ peer       -> send (moved "/login") peer
+  | "elsewhere" _ _ peer -> send (moved "https://example.com/") peer
+  | "injected" _ _ peer  -> send (moved "/a HTTP/1.0\rX: y")    peer
+  | "nothing" "/" _ peer -> send (moved "/gone") peer
+  | "nothing" _ _ peer   -> send (other "404 Not Found" "text/html" "") peer
+  | "silence" "/" _ peer -> send (moved "/slow") peer
+  | _ _ _ peer           -> held peer
+
+let page : str -> string / alloc, fail oom :=
+  | body -> "HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n${body}"
+
+let other : str -> str -> str -> string / alloc, fail oom :=
+  | status kind more ->
+    "HTTP/1.1 ${status}\r\nContent-Type: ${kind}\r\n${more}\r\n<title>Not this</title>"
+
+let moved : string -> string / alloc, fail oom :=
+  | place -> (
+    let more := "Location: ${place}\r\n";
+    other "302 Found" "text/html" (string.view more)
+  )
