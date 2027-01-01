@@ -3,7 +3,7 @@
 // Nothing here has an effect on anything.
 let env.core.(
   bool.(bool, decide_bool, false, true),
-  effect.(diverge, fail),
+  effect.(fail),
   failure.(oom),
   mem.(alloc, ref),
   num.(u32),
@@ -67,7 +67,7 @@ let {pub} widest : u32 := 100
 
 let {pub} shown :
   bool -> u32 -> ref (list process) -> ref (list (port, ask.answer)) ->
-    string / alloc, diverge, fail oom :=
+    string / alloc, fail oom :=
   | colors columns processes seen -> (
     let columns := u32.least widest columns;
     let rows    := list.reverse (list.look (with_row processes seen) nil seen);
@@ -101,7 +101,7 @@ let section : bool -> str -> string -> string -> string / alloc, fail oom :=
 
 let with_row :
   ref (list process) -> ref (list (port, ask.answer)) -> list row ->
-    ref (port, ask.answer) -> list row / alloc, diverge, fail oom :=
+    ref (port, ask.answer) -> list row / alloc, fail oom :=
   | processes seen so_far (p, a) -> (
     let folded := is_folded seen p a;
     let new    := row (
@@ -158,7 +158,7 @@ let same_script : ref port -> ref port -> bool :=
 // that is another one.
 let with_user :
   ref (list process) -> ref (list (port, ask.answer)) -> ref port -> string ->
-    ref u32 -> string / alloc, diverge, fail oom :=
+    ref u32 -> string / alloc, fail oom :=
   | processes seen p so_far pid -> (
     let name := user_named processes seen p (u32 pid);
     ports.with_name (string.view name) so_far
@@ -235,7 +235,7 @@ let in_order :
 // Those of the projects, and then those of the other programs.
 let pages_of :
   bool -> ref places -> ref (list row) -> ref (list (string, u32, u32)) -> string ->
-    string / alloc, diverge, fail oom :=
+    string / alloc, fail oom :=
   | colors w rows nil so_far -> pages_in colors w true "" rows so_far
   | colors w rows (cons ((project, _, _), rest)) so_far -> (
     let project := string.view project;
@@ -244,7 +244,7 @@ let pages_of :
 
 let pages_in :
   bool -> ref places -> bool -> str -> ref (list row) -> string ->
-    string / alloc, diverge, fail oom :=
+    string / alloc, fail oom :=
   | _ _ _ _ nil so_far -> so_far
   | colors w apart project (cons (r, rest)) so_far -> (
     let next := match r.page ∧ is_of apart project r with
@@ -258,7 +258,7 @@ let is_of : bool -> str -> ref row -> bool :=
   | false project r -> ¬r.apart ∧ text.equal project (string.view r.project)
 
 // The address is never cut.
-let page_line : bool -> ref places -> ref row -> string / alloc, diverge, fail oom :=
+let page_line : bool -> ref places -> ref row -> string / alloc, fail oom :=
   | colors w r -> (
     let url := "http://localhost:${r.port}";
     paint.blank ()
@@ -271,8 +271,7 @@ let page_line : bool -> ref places -> ref row -> string / alloc, diverge, fail o
   )
 
 // A program without a project has its marks in the place of one.
-let page_cells :
-  bool -> ref places -> ref row -> line -> line / alloc, diverge, fail oom :=
+let page_cells : bool -> ref places -> ref row -> line -> line / alloc, fail oom :=
   | colors w r so_far -> (
     let title   := label.fit w.title (string.view r.name);
     let project := match w.project with
@@ -367,7 +366,7 @@ let wider : u32 -> string -> u32 :=
 
 let rest_of :
   bool -> u32 -> ref (list (string, u32, u32)) -> ref (list row) ->
-    string / alloc, diverge, fail oom :=
+    string / alloc, fail oom :=
   | colors columns titles rows -> (
     let (sizes, short) := sizes_for columns rows;
     list.look (with_block colors columns (ref sizes) (ref short) rows) "" titles
@@ -375,7 +374,7 @@ let rest_of :
 
 let with_block :
   bool -> u32 -> ref widths -> ref widths -> ref (list row) -> string ->
-    ref (string, u32, u32) -> string / alloc, diverge, fail oom :=
+    ref (string, u32, u32) -> string / alloc, fail oom :=
   | colors columns w short rows above (project, _, _) -> (
     let project := string.view project;
     match list.any (is_in project) rows with
@@ -408,8 +407,7 @@ let is_of_age : str -> u32 -> ref row -> bool :=
   | project age r ->
     is_in project r ∧ ¬(decide_bool (words.rounded r.age = words.rounded age))
 
-let title_line :
-  bool -> u32 -> u32 -> bool -> str -> string / alloc, diverge, fail oom :=
+let title_line : bool -> u32 -> u32 -> bool -> str -> string / alloc, fail oom :=
   | colors columns age mixed project -> (
     let age := match mixed with
       | true  -> ""
@@ -426,7 +424,7 @@ let with_age : bool -> ref widths -> str -> line -> line / alloc, fail oom :=
 
 let with_line :
   bool -> ref widths -> ref widths -> str -> bool -> string -> ref row ->
-    string / alloc, diverge, fail oom :=
+    string / alloc, fail oom :=
   | colors w short project mixed so_far r -> (
     match is_in project r ∧ ¬r.folded with
       | false -> so_far
@@ -434,8 +432,7 @@ let with_line :
   )
 
 let row_line :
-  bool -> ref widths -> ref widths -> bool -> ref row ->
-    string / alloc, diverge, fail oom :=
+  bool -> ref widths -> ref widths -> bool -> ref row -> string / alloc, fail oom :=
   | colors w short mixed r -> (
     let age := match mixed with
       | true  -> words.age r.age
@@ -448,7 +445,7 @@ let row_line :
       |> paint.ended
   )
 
-let cells : bool -> ref widths -> ref row -> line / alloc, diverge, fail oom :=
+let cells : bool -> ref widths -> ref row -> line / alloc, fail oom :=
   | colors w r ->
     port_cells colors r
       |> name_cell colors w r
@@ -485,15 +482,13 @@ let lan_of : ref row -> str :=
     | true  -> "LAN"
     | false -> ""
 
-let name_cell :
-  bool -> ref widths -> ref row -> line -> line / alloc, diverge, fail oom :=
+let name_cell : bool -> ref widths -> ref row -> line -> line / alloc, fail oom :=
   | colors w r so_far -> (
     let name := label.fit w.name (string.view r.name);
     paint.word colors plain (4 + w.port) (string.view name) so_far
   )
 
-let script_cell :
-  bool -> ref widths -> ref row -> line -> line / alloc, diverge, fail oom :=
+let script_cell : bool -> ref widths -> ref row -> line -> line / alloc, fail oom :=
   | colors w r so_far -> match (w.script, script_beside r) with
     | (0, _) -> so_far
     | (n, script) -> (
@@ -508,8 +503,7 @@ let script_beside : ref row -> str :=
     | true  -> ""
     | false -> string.view r.script
 
-let users_cell :
-  bool -> ref widths -> ref row -> line -> line / alloc, diverge, fail oom :=
+let users_cell : bool -> ref widths -> ref row -> line -> line / alloc, fail oom :=
   | colors w r so_far -> match (w.users, string.view r.users) with
     | (0, _)     -> so_far
     | (_, "")    -> so_far
@@ -523,7 +517,7 @@ let users_cell :
 
 let with_fold :
   bool -> u32 -> str -> bool -> ref (list row) -> string -> ref row ->
-    string / alloc, diverge, fail oom :=
+    string / alloc, fail oom :=
   | colors columns project mixed rows so_far r -> (
     match is_in project r ∧ r.folded ∧ is_first in_fold rows r with
       | false -> so_far
@@ -555,8 +549,7 @@ let is_first : (ref row -> ref row -> bool) -> ref (list row) -> ref row -> bool
     | false -> is_first alike rest r
 
 let fold_line :
-  bool -> u32 -> bool -> ref (list row) -> ref row ->
-    string / alloc, diverge, fail oom :=
+  bool -> u32 -> bool -> ref (list row) -> ref row -> string / alloc, fail oom :=
   | colors columns mixed rows r -> (
     let script := label.fit 30 (string.view r.script);
     let start  := paint.blank () |> paint.word colors faint 4 (string.view script);
@@ -574,7 +567,7 @@ let fold_line :
 
 let with_entry :
   bool -> u32 -> bool -> ref (list row) -> ref row -> u32 -> (bool, line) -> ref row ->
-    (bool, line) / alloc, diverge, fail oom :=
+    (bool, line) / alloc, fail oom :=
   | colors columns mixed rows r indent (first, so_far) q -> (
     match in_fold r q ∧ is_first in_entry rows q with
       | false -> (first, so_far)
@@ -589,7 +582,7 @@ let with_entry :
 // name as well.
 let with_piece :
   bool -> bool -> u32 -> ref row -> list line -> ref row ->
-    list line / alloc, diverge, fail oom :=
+    list line / alloc, fail oom :=
   | colors mixed room r so_far q -> (
     match in_entry r q with
       | false -> so_far
@@ -615,7 +608,7 @@ let piece_of : bool -> bool -> str -> ref row -> line / alloc, fail oom :=
   )
 
 // The programs without a project.
-let apps_of : bool -> u32 -> ref (list row) -> string / alloc, diverge, fail oom :=
+let apps_of : bool -> u32 -> ref (list row) -> string / alloc, fail oom :=
   | colors columns rows -> (
     let start := (true, paint.line (text := "  ", at := 2));
     let (empty, line) := list.look (with_app colors columns rows) start rows;
@@ -626,7 +619,7 @@ let apps_of : bool -> u32 -> ref (list row) -> string / alloc, diverge, fail oom
 
 let with_app :
   bool -> u32 -> ref (list row) -> (bool, line) -> ref row ->
-    (bool, line) / alloc, diverge, fail oom :=
+    (bool, line) / alloc, fail oom :=
   | colors columns rows (first, so_far) r -> (
     match r.apart ∧ ¬r.page ∧ is_first in_entry rows r with
       | false -> (first, so_far)
@@ -651,7 +644,7 @@ let is_marked : ref row -> bool :=
 
 // The columns, and shorter ones that leave room for a mark. Only a marked row that is too
 // long takes these, so that a mark never costs another row a word.
-let sizes_for : u32 -> ref (list row) -> (widths, widths) / alloc, diverge, fail oom :=
+let sizes_for : u32 -> ref (list row) -> (widths, widths) / alloc, fail oom :=
   | columns rows -> (
     let w    := sized columns 0 0 rows;
     let ends := list.look (wider_mark (ref w)) 0 rows;
@@ -659,14 +652,14 @@ let sizes_for : u32 -> ref (list row) -> (widths, widths) / alloc, diverge, fail
   )
 
 // Where the age of a row ends if it stands right behind a mark.
-let wider_mark : ref widths -> u32 -> ref row -> u32 / alloc, diverge, fail oom :=
+let wider_mark : ref widths -> u32 -> ref row -> u32 / alloc, fail oom :=
   | w so_far r when is_row r ∧ is_marked r -> (
     let bare := cells false w r;
     u32.greatest so_far (bare.at + w.age)
   )
   | _ so_far _ -> so_far
 
-let sized : u32 -> u32 -> u32 -> ref (list row) -> widths / alloc, diverge, fail oom :=
+let sized : u32 -> u32 -> u32 -> ref (list row) -> widths / alloc, fail oom :=
   | columns mark ends rows -> (
     let (port, name, script, users, age) := list.look (
       wider_cells rows

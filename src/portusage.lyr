@@ -1,6 +1,7 @@
 // portusage shows what runs on each listening TCP port of this Mac, and portusage 3000
 // all that is known about one of them.
 let env.core.(
+  arith.(div),
   bool.(bool, decide_bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
@@ -157,19 +158,20 @@ let told :
 
 // What each port has answered, now or when it was asked before. All that have to be asked
 // are asked at the same time. Each has its own limit, so the slowest one decides.
-// Halves keep the calls shallow: one task within another for each port fills the stack
-// from some 50 ports on.
+// Halves around one port keep the calls shallow: one task within another for each port
+// fills the stack from some 50 ports on.
 let answers_of :
   u32 -> u32 -> ref (list memory.entry) -> ref (list port) ->
     list ask.answer / alloc, async, diverge, fail oom, net, state :=
-  | from stop before known when from + 1 < stop -> (
-    let middle := from + ((stop - from) >> 1);
-    let first  := future (answers_of from   middle before known);
-    let later  := future (answers_of middle stop   before known);
-    let (left, right) := (join (first, later)).await;
-    list.append right left
+  | from stop before known when from < stop -> (
+    let middle := from + div (stop - from) 2;
+    let first  := future (answers_of from middle before known);
+    let own    := future (answer_at middle before known);
+    let later  := future (answers_of (middle + 1) stop before known);
+    let (left, one, right) := (join (first, own, later)).await;
+    list.append (list.append right one) left
   )
-  | from _ before known -> answer_at from before known
+  | _ _ _ _ -> nil
 
 let answer_at :
   u32 -> ref (list memory.entry) -> ref (list port) ->

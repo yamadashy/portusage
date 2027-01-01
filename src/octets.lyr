@@ -1,16 +1,15 @@
 // Searches in bytes that need not be a text. The words to look for are in small letters
-// and match either case. No function here has an effect but diverge, for its loop.
+// and match either case. No function here has an effect, and each loop ends.
 let env.core.(
   array.(slice),
   bool.(bool, decide_bool, false, true),
-  effect.(diverge),
   num.(u8, u32),
   option.(none, option, some),
   text.(bytes, str),
 )
 
 // The first offset from at on where the word stands.
-let {pub} find : str -> u32 -> bytes -> option u32 / diverge :=
+let {pub} find : str -> u32 -> bytes -> option u32 :=
   | word at data when at < slice.len data -> (
     match here word at data with
       | true  -> some at
@@ -18,10 +17,10 @@ let {pub} find : str -> u32 -> bytes -> option u32 / diverge :=
   )
   | _ _ _ -> none
 
-let {pub} here : str -> u32 -> bytes -> bool / diverge :=
+let {pub} here : str -> u32 -> bytes -> bool :=
   | word at data -> same 0 (str.bytes word) at data
 
-let same : u32 -> bytes -> u32 -> bytes -> bool / diverge :=
+let same : u32 -> bytes -> u32 -> bytes -> bool :=
   | i word at data when i < slice.len word -> (
     match at < slice.len data ∧ decide_bool (small data[at] = word[i]) with
       | true  -> same (i + 1) word (at + 1) data

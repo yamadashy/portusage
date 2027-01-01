@@ -1,0 +1,23 @@
+// Must be refused: a loop over the bytes of a page that forgets to move on for one byte.
+// Do not change its type to make it build.
+let env.core.(
+  array.(slice),
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  text.(bytes),
+)
+let env.std.io.(println)
+
+// Counts the bytes of a page that are no blanks.
+let letters : u32 -> u32 -> bytes -> u32 :=
+  | at so_far data when at < slice.len data -> (
+    match data[at] with
+      | 32 -> letters at so_far data
+      | _  -> letters (at + 1) (so_far + 1) data
+  )
+  | _ so_far _ -> so_far
+
+let main : () -> () / alloc, fail oom, log :=
+  | () -> println "${letters 0 0 (bytes "a page")}"

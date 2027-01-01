@@ -3,7 +3,7 @@
 // there was a page, and its title. save is the only function of the program that writes.
 let env.core.(
   bool.(bool, false, true),
-  effect.(diverge, fail, state),
+  effect.(fail, state),
   failure.(oom),
   mem.(alloc, ref),
   num.(u32),
@@ -44,12 +44,12 @@ let {pub} text_in : str -> string / alloc, fail oom, fs.read :=
 // another version of this program can have written them. The last line is whole only with
 // its line break, since half an outcome or half a title would look like another one. The
 // start stays as ps prints it, with two blanks before a day below 10, and is never shown.
-let {pub} read : str -> list entry / alloc, diverge, fail oom, state :=
+let {pub} read : str -> list entry / alloc, fail oom, state :=
   | source -> match text.cut_last "\n" source with
     | none            -> nil
     | some (whole, _) -> text.lines with_line nil whole
 
-let with_line : list entry -> str -> list entry / alloc, diverge, fail oom, state :=
+let with_line : list entry -> str -> list entry / alloc, fail oom, state :=
   | found line -> (
     let (port, rest) := field line;
     let (pid, rest) := field rest;
@@ -104,14 +104,13 @@ let recalled : ref entry -> ask.answer / alloc, fail oom :=
 // process still runs.
 let {pub} renewed :
   ref (list entry) -> ref (list process) -> ref (list (port, ask.answer)) ->
-    string / alloc, diverge, fail oom :=
+    string / alloc, fail oom :=
   | old processes seen -> (
     let fresh := list.look with_answer "" seen;
     list.look (with_old processes seen) fresh old
   )
 
-let with_answer :
-  string -> ref (port, ask.answer) -> string / alloc, diverge, fail oom :=
+let with_answer : string -> ref (port, ask.answer) -> string / alloc, fail oom :=
   | so_far (p, a) -> match (keeps p a, a.page) with
     | (false, _)    -> so_far
     | (true, true)  -> (

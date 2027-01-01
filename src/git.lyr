@@ -2,9 +2,10 @@
 // reading files and nothing else, so this asks no git.
 let env.core.(
   bool.(false, true),
-  effect.(diverge, fail),
+  effect.(fail),
   failure.(oom),
   mem.(alloc, ref),
+  num.(u32),
   option.(none, option, some),
   result.(err, ok),
   text.(str, string),
@@ -13,15 +14,19 @@ let env.std.(fs, fs.path, text)
 
 // The names of the project and the branch, or "" twice without a repository. The
 // nearest folder with .git counts, from this one up. In a worktree .git is a file.
-let {pub} of : str -> (string, string) / alloc, diverge, fail oom, fs.read :=
-  | ""     -> ("", "")
-  | "/"    -> ("", "")
-  | folder -> (
+let {pub} of : str -> (string, string) / alloc, fail oom, fs.read :=
+  | folder -> above (str.len folder) folder
+
+// left counts bytes, of which each step up takes one or more. It shows that the loop ends.
+let above : u32 -> str -> (string, string) / alloc, fail oom, fs.read :=
+  | 0 _   -> ("", "")
+  | _ "/" -> ("", "")
+  | left folder -> (
     let git := "${folder}/.git";
     match (fs.is_dir git, fs.is_file git) with
       | (true, _) -> ("${path.name folder}", branch git)
       | (_, true) -> elsewhere folder git
-      | _         -> of (path.folder folder)
+      | _         -> above (left - 1) (path.folder folder)
   )
 
 // The file of a worktree names a folder within the .git of the main checkout, as in

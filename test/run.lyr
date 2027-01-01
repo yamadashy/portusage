@@ -47,10 +47,11 @@ let modules :
 // The folder of the test. Who makes it runs, and a second run waits until it is gone.
 let top : str := "/private/tmp/portusage-test"
 
-// The files of src that the compiler must refuse, each with the function and the effect
-// that the error has to name. A new file src/reject_*.lyr needs a line here.
+// The files of src that the compiler must refuse, each with the words that
+// the error has to begin with. A new file src/reject_*.lyr needs a line here.
 let refused : str := """
   reject.lyr Calling called has the effect net,
+  reject_loop.lyr Nothing shows that the calls of letters end
 
   """
 
@@ -144,11 +145,11 @@ let each_refused :
   | _ nil -> true
   | lyr (cons (file, rest)) -> match is_refused lyr (string.view file) with
     | true  -> (
-      let _ := print "ok ${file} is refused for its effect\n";
+      let _ := print "ok ${file} is refused for the right reason\n";
       each_refused lyr rest
     )
     | false -> (
-      let _ := print "FAIL ${file} is refused for its effect\n";
+      let _ := print "FAIL ${file} is refused for the right reason\n";
       false
     )
 

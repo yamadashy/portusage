@@ -2,7 +2,7 @@
 // there is room for. Nothing here has an effect on anything.
 let env.core.(
   bool.(bool, false, true),
-  effect.(diverge, fail),
+  effect.(fail),
   failure.(oom),
   mem.(alloc, ref),
   num.(u32),
