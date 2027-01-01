@@ -1,0 +1,16 @@
+// Must be refused: a column of the layout that nothing keeps from going below zero. Do not
+// add a guard to make it build.
+let env.core.(
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+)
+let env.std.io.(println)
+let env.(minus)
+
+let column : u32 -> u32 -> u32 :=
+  | edge wide -> minus.proved edge wide
+
+let main : () -> () / alloc, fail oom, log :=
+  | () -> println "${column 3 5}"

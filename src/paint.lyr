@@ -9,6 +9,7 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(num.u32, text, text.grapheme)
+let env.(minus)
 
 // The colors are those of the terminal, so that a light theme has its own.
 let {pub} style := (
@@ -59,7 +60,7 @@ let {pub} put : u32 -> str -> string -> line -> line / alloc, fail oom :=
   | _ "" _ so_far -> so_far
   | column bare word so_far -> (
     let from := u32.greatest column so_far.at;
-    let gap  := text.repeat (from - so_far.at) " ";
+    let gap  := text.repeat (minus.or_0 from so_far.at) " ";
     line (text := "${so_far.text}${gap}${word}", at := from + grapheme.columns bare)
   )
 

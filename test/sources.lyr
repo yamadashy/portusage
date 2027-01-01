@@ -34,6 +34,8 @@ let main :=
       expect (after_first "fs.write" "portusage") "once"
     with it "has the sequences for a terminal in one file"
       expect (files_with "\\u{1b}") "paint "
+    with it "subtracts in the layout in one file, but for the counters of its loops"
+      expect (subtracting "minus detail flow groups label paint") "minus "
 
 // The names of the files in src that have a word outside of their comments.
 let files_with : str -> string / alloc, diverge, fail oom, fs.read :=
@@ -67,6 +69,21 @@ let with_code : string -> str -> string / alloc, fail oom :=
   | so_far line -> match text.cut "//" line with
     | none            -> "${so_far}${line}\n"
     | some (front, _) -> "${so_far}${front}\n"
+
+// Those of these files that have a subtraction other than left - 1.
+let subtracting : str -> string / alloc, diverge, fail oom, fs.read :=
+  | names -> text.split " " with_minus "" names
+
+let with_minus : string -> str -> string / alloc, diverge, fail oom, fs.read :=
+  | so_far name -> (
+    let code := code_of name;
+    match text.split "left - 1" has_minus false (string.view code) with
+      | true  -> "${so_far}${name} "
+      | false -> so_far
+  )
+
+let has_minus : bool -> str -> bool :=
+  | so_far part -> so_far ∨ text.has " - " part
 
 // What stands between each of these words and the next quote.
 let quoted : str -> str -> string / alloc, diverge, fail oom, fs.read :=
