@@ -32,6 +32,7 @@ let main :=
     sockets ()
     processes ()
     commands ()
+    agents ()
     remembered ()
     ages ()
 
@@ -382,6 +383,32 @@ let ran : str -> string / alloc, diverge, fail oom, state :=
 
 let with_script : string -> ref command.process -> string / alloc, fail oom :=
   | so_far p -> "${so_far}${p.what}, ${p.name}, ${p.file}"
+
+// An agent starts a shell, this one a launcher, and that one the server.
+let agents :=
+  | () -> with it "finds an agent that has not started a server itself"
+    expect (started_by "claude") "by Claude"
+    expect (started_by "codex")  "by Codex"
+    expect (started_by "zsh")    ""
+
+let started_by : str -> string / alloc, diverge, fail oom, fs.read, state :=
+  | name -> (
+    let running := """
+      5 1 05 Fri Jan  1 21:00:00 2027     ${name}
+      6 5 05 Fri Jan  1 21:00:00 2027     -zsh
+      7 6 05 Fri Jan  1 21:00:00 2027     npm run dev
+      9 7 05 Fri Jan  1 21:00:00 2027     node web.js
+
+      """;
+    let (sockets, links, known) :=
+      lsof.read "p9\ncnode\nfcwd\nn/code\nf3\ntIPv4\nn*:3000\nTST=LISTEN\n";
+    let runs := read_from (string.view running) (ref known);
+    let all  := ports.known sockets (ref links) (ref runs);
+    list.look with_agent "" (ref all)
+  )
+
+let with_agent : string -> ref ports.port -> string / alloc, fail oom :=
+  | so_far p -> "${so_far}${command.by p.agent}"
 
 // From here on: the file of answers.
 
