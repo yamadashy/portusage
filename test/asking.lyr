@@ -1,0 +1,156 @@
+// Tests which ports are asked, and when they are asked again. What the servers would say
+// stands here. Nothing in this file has net, and the build checks that, so no real server
+// can be asked and none has to run.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(some),
+  task.(async),
+  text.(str, string),
+)
+let env.std.(
+  host.(argument, exit, failure, print, success),
+  list,
+  list.(cons, list, nil),
+  text,
+)
+let env.(ask, asking, command, memory, ports, ports.(port))
+
+// An answer that is asked for has the name of the server, which the file does not keep. So
+// that name tells who was asked now. The file of answers goes from each look to the next
+// one. 3003 has a page, 3002 has none and 3001 is open to other devices alone.
+let expected : str := """
+  first: shop now, no page (404) now, not asked
+  again: shop, no page (404) now, not asked
+  at 29 seconds: shop, no page (404) now, not asked
+  at 30 seconds: shop, no page (404) now, not asked
+  later: shop, no page (404), not asked
+  new process: shop now, no page (404), not asked
+  once more: shop, no page (404), not asked
+  new start: shop, no page (404) now, not asked
+  cut file: shop, no page (404) now, not asked
+
+  """
+
+// The number of ports comes from outside. With all data in the source the compiler would
+// run the looks itself while it builds, and give up.
+let main : () -> exit / alloc, async, diverge, fail oom, io, state :=
+  | () -> match argument 0 with
+    | some "3" -> ended (all_looks 3)
+    | _        -> failure 2
+
+let ended : string -> exit / alloc, fail oom, io :=
+  | told when text.equal (string.view told) expected -> (
+    let _ := print "ok asks a page once, and a new server again\n";
+    success
+  )
+  | told -> (
+    let _ := print "FAIL asks a page once, and a new server again\n${told}";
+    failure 1
+  )
+
+let all_looks : u32 -> string / alloc, async, diverge, fail oom, state :=
+  | count -> (
+    let (told, _) :=
+      ("", "")
+        |> looked count "first" 503 1 early
+        |> looked count "again" 503 2 early
+        |> looked count "at 29 seconds" 503 29 early
+        |> looked count "at 30 seconds" 503 30 early
+        |> looked count "later" 503 90 early
+        |> looked count "new process" 504 91 early
+        |> looked count "once more" 504 92 early
+        |> looked count "new start" 504 30 late
+        |> without_end
+        |> looked count "cut file" 504 40 late;
+    told
+  )
+
+let early : str := "Fri Jan  1 21:00:00 2027"
+
+let late : str := "Fri Jan  1 21:09:00 2027"
+
+// Look at the ports with the file of the last look. pid is that of 3003, and age and
+// started are those of 3002.
+let looked :
+  u32 -> str -> u32 -> u32 -> str -> (string, string) ->
+    (string, string) / alloc, async, diverge, fail oom, state :=
+  | count title pid age started (told, file) -> (
+    let all  := ports_from count pid age started;
+    let old  := memory.read (string.view file);
+    let runs := no_process ();
+    let said := asking.all server (ref old) (ref all);
+    let seen := list.zip said all;
+    let has  := list.look with_answer "" (ref seen);
+    ("${told}${title}:${has}\n", memory.renewed (ref old) (ref runs) (ref seen))
+  )
+
+// The last line of a file without its end counts as none.
+let without_end : (string, string) -> (string, string) / alloc, fail oom :=
+  | (told, file) -> (told, "${text.trim_end (string.view file)}")
+
+let server : ask.loopback -> u32 -> ask.answer / alloc, fail oom :=
+  | _ 3003 -> said true  "shop" ""
+  | _ _    -> said false ""     "no page (404)"
+
+let said : bool -> string -> string -> ask.answer :=
+  | page title words ->
+    ask.answer (
+      page   := page,
+      title  := title,
+      said   := words,
+      server := "here",
+      scheme := "http",
+    )
+
+let with_answer : string -> ref (port, ask.answer) -> string / alloc, fail oom :=
+  | so_far (_, a) -> (
+    let comma := match string.view so_far with
+      | "" -> ""
+      | _  -> ",";
+    let now := match string.view a.server with
+      | "" -> ""
+      | _  -> " now";
+    "${so_far}${comma} ${a.title}${a.said}${now}"
+  )
+
+let no_process : () -> list command.process :=
+  | () -> nil
+
+let ports_from : u32 -> u32 -> u32 -> str -> list port / alloc, fail oom :=
+  | 0 _ _ _ -> nil
+  | n pid age started -> (
+    let p := match n with
+      | 3 -> port_of 3003 pid 1   4 early
+      | 2 -> port_of 3002 502 age 4 started
+      | _ -> port_of 3001 501 1   0 early;
+    cons (p, ports_from (n - 1) pid age started)
+  )
+
+// way is 4 for a port that this Mac can ask, and 0 for another one.
+let port_of : u32 -> u32 -> u32 -> u32 -> str -> port / alloc, fail oom :=
+  | number pid age way started ->
+    port (
+      number  := number,
+      pid     := pid,
+      parent  := 1,
+      others  := nil,
+      what    := "web.js",
+      name    := "web",
+      script  := "web.js",
+      file    := "/code/web.js",
+      called  := "",
+      project := "shop",
+      branch  := "",
+      network := false,
+      age     := age,
+      started := "${started}",
+      users   := "",
+      callers := nil,
+      places  := "",
+      way     := way,
+      agent   := command.nobody,
+    )
