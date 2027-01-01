@@ -361,6 +361,16 @@ let commands :=
       ran "apps/search/src/index.ts"
     ) "index.ts, search, /code/apps/search/src/index.ts"
     expect (ran "gone.js") "node, node, "
+    expect (ran "-m http.server") "http.server, http.server, http.server"
+    expect (
+      ran "-m http.server --name shop"
+    ) "http.server shop, http.server, http.server"
+    expect (
+      ran "-m http.server 80 --name=shop s3cret"
+    ) "http.server shop, http.server, http.server"
+    expect (
+      ran "-m  http.server  --name shop"
+    ) "http.server shop, http.server, http.server"
 
 let ran : str -> string / alloc, diverge, fail oom, state :=
   | words -> (
