@@ -9,7 +9,7 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(list, list.(cons, list, nil), num.u32, text)
-let env.(paint, paint.(line))
+let env.(minus, paint, paint.(line))
 
 // A piece is a line that is never cut. Those of one name have the last one first, since
 // each new one comes to the front.
@@ -49,7 +49,7 @@ let first_width : ref (list line) -> u32 :=
 
 let spaced : u32 -> line -> line / alloc, fail oom :=
   | from so_far -> (
-    let gap := text.repeat (from - so_far.at) " ";
+    let gap := text.repeat (minus.or_0 from so_far.at) " ";
     paint.line (text := "${so_far.text}${gap}", at := from)
   )
 

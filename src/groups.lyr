@@ -14,7 +14,7 @@ let env.std.(list, list.(cons, list, nil), num.u32, text, text.grapheme)
 let env.(
   ask,
   command.(agent, by, process),
-  flow, label, paint,
+  flow, label, minus, paint,
   paint.(blue, bold, faint, line, plain, purple, web, yellow),
   ports,
   ports.(port),
@@ -317,7 +317,7 @@ let places_for : u32 -> ref (list row) -> places / alloc, fail oom :=
       | true  -> 4
       | false -> 5 + url;
     let (title, project) := shared (
-      columns - first - taken
+      minus.or_0 columns (first + taken)
     ) (u32.least 40 title) project;
     let second := first + title + 3;
     let third  := second + beside project;
@@ -340,8 +340,8 @@ let shared : u32 -> u32 -> u32 -> (u32, u32) :=
     0
   )
   | room title project -> (
-    let title := u32.least title (room - u32.least project (room >> 1));
-    (title, u32.least project (room - title))
+    let title := u32.least title (minus.or_0 room (u32.least project (room >> 1)));
+    (title, u32.least project (minus.or_0 room title))
   )
 
 // The widest address, title, project, age and marks of the pages.
@@ -414,13 +414,16 @@ let title_line : bool -> u32 -> u32 -> bool -> str -> string / alloc, fail oom :
       | false -> words.age age;
     let title := match project with
       | "" -> "no project"
-      | _  -> label.fit (columns - str.len (string.view age) - 4) project;
+      | _  -> label.fit (minus.or_0 columns (str.len (string.view age) + 4)) project;
     let start := paint.blank () |> paint.word colors bold 2 (string.view title);
     paint.ended (paint.word colors faint (start.at + 2) (string.view age) start)
   )
 
 let with_age : bool -> ref widths -> str -> line -> line / alloc, fail oom :=
-  | colors w age so_far -> paint.word colors faint (w.edge - str.len age) age so_far
+  | colors w age so_far -> (
+    let column := minus.or_0 w.edge (str.len age);
+    paint.word colors faint column age so_far
+  )
 
 let with_line :
   bool -> ref widths -> ref widths -> str -> bool -> string -> ref row ->
@@ -572,7 +575,7 @@ let with_entry :
     match in_fold r q ∧ is_first in_entry rows q with
       | false -> (first, so_far)
       | true  -> (
-        let room   := columns - indent;
+        let room   := minus.or_0 columns indent;
         let pieces := list.look (with_piece colors mixed room q) nil rows;
         (false, flow.entry columns indent 2 false pieces so_far)
       )
@@ -588,7 +591,7 @@ let with_piece :
       | false -> so_far
       | true  -> (
         let name := match decide_bool (q.port = r.port) with
-          | true  -> label.fit (room - 20) (string.view r.name)
+          | true  -> label.fit (minus.or_0 room 20) (string.view r.name)
           | false -> "";
         flow.add (piece_of colors mixed (string.view name) q) so_far
       )
@@ -624,7 +627,9 @@ let with_app :
     match r.apart ∧ ¬r.page ∧ is_first in_entry rows r with
       | false -> (first, so_far)
       | true  -> (
-        let pieces := list.look (with_piece colors false (columns - 2) r) nil rows;
+        let pieces := list.look (
+          with_piece colors false (minus.or_0 columns 2) r
+        ) nil rows;
         (false, flow.entry columns 2 3 first pieces so_far)
       )
   )
@@ -664,7 +669,7 @@ let sized : u32 -> u32 -> u32 -> ref (list row) -> widths / alloc, fail oom :=
     let (port, name, script, users, age) := list.look (
       wider_cells rows
     ) (7, 11, 0, 0, 0) rows;
-    let room := columns - 4 - port - mark - age;
+    let room := minus.or_0 columns (4 + port + mark + age);
     let (name, script, users) := fitted room (u32.least name 40) script users;
     let taken := 4 + port + name + beside script + beside users;
     widths (
@@ -686,26 +691,27 @@ let fitted : u32 -> u32 -> u32 -> u32 -> (u32, u32, u32) :=
     let brief := u32.least 12 script;
     let few   := u32.least 14 users;
     let least := short + beside few;
-    match (least + beside brief ≤ room, least ≤ room) with
-      | (true, _) -> (
-        let (name, spare) := grown short name (room - least - beside brief);
+    let both  := least + beside brief;
+    match room with
+      | room when both ≤ room  -> (
+        let (name, spare) := grown short name (minus.proved room both);
         let (script, spare) := grown brief script spare;
         let (users, _) := grown few users spare;
         (name, script, users)
       )
-      | (_, true) -> (
-        let (name, spare) := grown short name (room - least);
+      | room when least ≤ room -> (
+        let (name, spare) := grown short name (minus.proved room least);
         let (users, _) := grown few users spare;
         (name, 0, users)
       )
-      | _         -> (u32.least name room, 0, 0)
+      | _                      -> (u32.least name room, 0, 0)
   )
 
 // A width from the least to the whole, and the room that is left.
 let grown : u32 -> u32 -> u32 -> (u32, u32) :=
   | least whole spare -> (
-    let more := u32.least (whole - least) spare;
-    (least + more, spare - more)
+    let more := u32.least (minus.or_0 whole least) spare;
+    (least + more, minus.or_0 spare more)
   )
 
 let beside : u32 -> u32 :=

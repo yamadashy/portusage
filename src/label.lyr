@@ -16,6 +16,7 @@ let env.std.(
   text.builder.(builder),
   text.characters, text.grapheme, text.utf8,
 )
+let env.(minus)
 
 // Longer texts are cut before they are read. Nothing of that size is ever shown.
 let most : u32 := 4000
@@ -236,4 +237,4 @@ let cut_at : u32 -> u32 -> u32 -> str -> str -> (str, str) :=
     | none -> (whole, "")
     | some (letter, later) -> match used + grapheme.columns letter with
       | n when n < columns -> cut_at (left - 1) n columns later whole
-      | _                  -> utf8.within (str.len whole - str.len rest) whole
+      | _ -> utf8.within (minus.or_0 (str.len whole) (str.len rest)) whole
