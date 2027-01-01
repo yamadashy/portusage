@@ -2,29 +2,7 @@
 
 Shows what runs on each listening TCP port of your Mac: the pages that you can open, the other ports of your projects, and the rest.
 
-```text
-$ portusage
-
-🌐 Open in Browser:
-───────────────────
-  http://localhost:3000   Cart - Shop   shop/fix-cart  18m
-  http://localhost:8090   Music Box     LAN
-
-📦 Running in Background:
-─────────────────────────
-  shop/fix-cart  18m
-    3001  LAN  api          server.ts  ← Cart - Shop
-    3002       search       server.ts  by Claude
-
-  shop  3d
-    worker.ts  mail 4710  print 4711  stock 4712 LAN   by Codex
-
-💻 Mac and Apps:
-────────────────
-  Notes 6001   Music Box 8091
-
-LAN open to other devices    by Claude/Codex started by that agent
-```
+<img src="assets/portusage.png" alt="Output of portusage in a terminal, in three sections: Open in Browser with the address of each page, Running in Background with the other ports of each project, and Mac and Apps" width="700">
 
 - **Open in Browser** has every port with a page. In a terminal, the address is a link.
 - **Running in Background** has the other ports of your projects.
