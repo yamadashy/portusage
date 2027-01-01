@@ -66,16 +66,17 @@ In Lyren, the type of a function names all that it may do, such as calling a por
 
 - The code that reads titles, lays out the table or chooses which servers to ask cannot call one itself. Only the code that gets the right to do so can.
 - The code that reads command lines can find out whether a file is there, but it cannot open one.
+- The command line of a program, which can hold a password, can be read in one source file alone. Out of it come only the name of the program or its app, the script or module that it runs, and the word behind `--name`.
 - No page can keep the code that reads it busy forever. Each of its loops is proved to end, though not how soon. A talk with a server has no such proof, but a limit of 0.8 seconds.
 - No more than three redirects are followed.
 - A column of the table is never computed from a subtraction that goes below zero.
 
-For the first, the third and the last of these, a file `src/reject*.lyr` breaks the rule on purpose, and the test checks that it does not build.
+For the first, the third, the fourth and the last of these, a file `src/reject*.lyr` breaks the rule on purpose, and the test checks that it does not build.
 
 The types do not say everything:
 
 - They say that a function may call, start or write something, but not whom or what. That only your own Mac is called, that only `lsof`, `ps`, `stty` and `test` are started, and that a single source file writes to the disk, is checked by a test that reads the source.
-- They do not keep a password in a command line from being shown. The code takes only the script and the word behind `--name`, and tests look for the rest in the output and in the remembered answers.
+- Within that one source file, nothing but care keeps a password from going along with the rest. Tests look for one in the output and in the remembered answers.
 - They do not say that a title, a name or an age is right. Only tests do.
 - A mistake in the compiler, which is young, would break all of this.
 

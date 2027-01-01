@@ -1,6 +1,6 @@
 // The only file that starts programs. It starts four, with words that stand here and not
-// one from outside, and all of them only read: lsof, ps, stty and test. What they print
-// does not leave this file as a text, since ps prints the command line of every process.
+// one from outside, and all of them only read: lsof, ps, stty and test. ps prints the
+// command line of every process, so its output is sealed at once, see argv.lyr.
 // Of the environment it takes two variables of this program itself: HOME and NO_COLOR.
 let env.core.(
   bool.(bool, false, true),
@@ -22,7 +22,7 @@ let env.std.(
   list.(list),
   num.u32, process, text,
 )
-let env.(command, command.(existing), lsof)
+let env.(argv, argv.(existing), command, lsof)
 
 // The operation behind env.std.process.output, without async. That function gives an
 // empty text for lsof: it reads the output once the program has closed the descriptors
@@ -71,7 +71,7 @@ let {pub} snapshot :
       | (ok commands, ok open) -> match lsof.read (string.view open) with
         | (sockets, links, known) -> (
           let processes := with on_disk
-            command.read (string.view commands) (ref known);
+            command.read (ref commands) (ref known);
           ok (sockets, links, processes)
         )
   )
@@ -85,9 +85,9 @@ let on_disk : (() -> a / (existing, state, e)) -> a / (fs.read, state, e) :=
   )
   | x -> x
 
-let text_of_ps : () -> result string string / alloc, async, fail oom, process :=
+let text_of_ps : () -> result argv.output string / alloc, async, fail oom, process :=
   | () -> match process.output (family ()) with
-    | ok ended  -> ok ended.text
+    | ok ended  -> ok (argv.sealed ended.text)
     | err cause -> err (reason cause)
 
 // This waits without letting another task run, so ps has to start before it.
