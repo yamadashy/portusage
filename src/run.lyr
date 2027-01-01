@@ -18,10 +18,11 @@ let env.std.(
     command, program, reason, request, request_words, variable, with_argument,
     with_input_from, with_variable
   ),
+  fs,
   list.(list),
   num.u32, process, text,
 )
-let env.(command, lsof)
+let env.(command, command.(existing), lsof)
 
 // The operation behind env.std.process.output, without async. That function gives an
 // empty text for lsof: it reads the output once the program has closed the descriptors
@@ -69,10 +70,20 @@ let {pub} snapshot :
       | (err cause, _) -> err "ps did not start: ${cause}"
       | (ok commands, ok open) -> match lsof.read (string.view open) with
         | (sockets, links, known) -> (
-          let processes := command.read (string.view commands) (ref known);
+          let processes := with on_disk
+            command.read (string.view commands) (ref known);
           ok (sockets, links, processes)
         )
   )
+
+// Whether a file is there, as the disk has it.
+let on_disk : (() -> a / (existing, state, e)) -> a / (fs.read, state, e) :=
+  | (existing path k) -> (
+    match fs.is_file path with
+      | true  -> k (some path)
+      | false -> k none
+  )
+  | x -> x
 
 let text_of_ps : () -> result string string / alloc, async, fail oom, process :=
   | () -> match process.output (family ()) with

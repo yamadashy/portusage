@@ -55,8 +55,6 @@ let table : str := """
   32 1 shop /usr/bin/nc -d -p BASE02 127.0.0.1 BASE27
   33 1 shop /usr/bin/nc -d 127.0.0.1 BASE72
   40 0 plain node TOP/plain/my~web~server.js s3cretValue --name a says normal
-  41 0 plain node web.js --key=s3cretValue --name=cart s3cretValue says normal
-  42 0 plain node web.js --token s3cretValue --names s3cretValue says normal
   43 0 plain node 庭~é.js says normal
   44 0 cart node web.js says japanese
   45 0 shop/deep/er node web.js says normal

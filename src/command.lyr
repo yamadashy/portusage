@@ -12,7 +12,7 @@ let env.core.(
   result.(err, ok),
   text.(bytes, str, string),
 )
-let env.std.(fs, fs.path, list, list.(cons, list, nil), num.u32, text, text.ascii, vec)
+let env.std.(fs.path, list, list.(cons, list, nil), num.u32, text, text.ascii, vec)
 let env.(label, lsof)
 
 // agent says that this is Claude Code or Codex itself.
@@ -43,16 +43,20 @@ let {pub} agent := (
   | codex
 )
 
+// The path itself if a file is there, and none if not. This is all that the command lines
+// need to know of the disk. Who reads them says how to find out.
+let {pub} existing : string -> option string / existing
+
 // Each line of ps, with the name and the working directory that lsof knows.
 let {pub} read :
-  str -> ref (list lsof.process) -> list process / alloc, fail oom, fs.read, state :=
+  str -> ref (list lsof.process) -> list process / alloc, fail oom, existing, state :=
   | output known -> text.lines (added known) nil output
 
 // A line is the pid, that of the parent, the age, the start in 24 letters and the
 // command line. Letters outside of ASCII are spelled as M-C there.
 let added :
   ref (list lsof.process) -> list process -> str ->
-    list process / alloc, fail oom, fs.read, state :=
+    list process / alloc, fail oom, existing, state :=
   | known found line -> (
     let (pid, line) := word line;
     let (parent, line) := word line;
@@ -93,7 +97,7 @@ let clock : str -> u32 :=
 
 let made :
   u32 -> u32 -> u32 -> str -> str -> ref (list lsof.process) ->
-    process / alloc, fail oom, fs.read, state :=
+    process / alloc, fail oom, existing, state :=
   | pid parent age started command nil -> (
     let what  := label.clean (first_name command);
     let name  := "${what}";
@@ -201,7 +205,7 @@ let is_runtime : str -> bool / alloc, fail oom :=
     | small  -> text.starts "python" small
 
 // The name of the outermost app in the path of the program, or "".
-let app_of : str -> str -> string / alloc, fail oom, fs.read, state :=
+let app_of : str -> str -> string / alloc, fail oom, existing, state :=
   | folder command when text.starts "/" command ∧ text.has ".app/" command -> (
     let (program, _) := program_of folder command;
     match text.cut ".app/" (string.view program) with
@@ -211,7 +215,7 @@ let app_of : str -> str -> string / alloc, fail oom, fs.read, state :=
   | _ _ -> ""
 
 // The path of the program, and where it ends in the line.
-let program_of : str -> str -> (string, u32) / alloc, fail oom, fs.read, state :=
+let program_of : str -> str -> (string, u32) / alloc, fail oom, existing, state :=
   | folder command -> match file_at_start folder command with
     | some found -> found
     | none -> (
@@ -239,13 +243,13 @@ let ran := (
 let nothing :=
   | () -> ran (file := "", called := "")
 
-let script : str -> str -> ran / alloc, fail oom, fs.read, state :=
+let script : str -> str -> ran / alloc, fail oom, existing, state :=
   | folder command -> (
     let (_, stop) := program_of folder command;
     script_or folder (behind stop command)
   )
 
-let script_or : str -> str -> ran / alloc, fail oom, fs.read, state :=
+let script_or : str -> str -> ran / alloc, fail oom, existing, state :=
   | folder arguments -> match script_in (str.len arguments) folder arguments with
     | none -> nothing ()
     | some (found, left) -> (
@@ -320,7 +324,7 @@ let last : u32 -> str -> str :=
 
 // The path, and how many bytes of the line stand behind it.
 let script_in :
-  u32 -> str -> str -> option (string, u32) / alloc, fail oom, fs.read, state :=
+  u32 -> str -> str -> option (string, u32) / alloc, fail oom, existing, state :=
   | 0 _ _ -> none
   | left folder arguments -> (
     let (first, rest) := word arguments;
@@ -407,11 +411,11 @@ let first_word : str -> str :=
 // this takes one more word at a time until there is a file, at most twelve. The number
 // is where the path ends.
 let file_at_start :
-  str -> str -> option (string, u32) / alloc, fail oom, fs.read, state :=
+  str -> str -> option (string, u32) / alloc, fail oom, existing, state :=
   | folder line -> grown 12 0 folder line
 
 let grown :
-  u32 -> u32 -> str -> str -> option (string, u32) / alloc, fail oom, fs.read, state :=
+  u32 -> u32 -> str -> str -> option (string, u32) / alloc, fail oom, existing, state :=
   | 0 _ _ _ -> none
   | left from folder line when from < str.len line -> (
     let stop := next_blank from (str.bytes line);
@@ -431,20 +435,12 @@ let next_blank : u32 -> bytes -> u32 :=
   )
   | at _ -> at
 
-let real : str -> str -> option string / alloc, fail oom, fs.read, state :=
-  | folder front -> (
-    let whole := path.join front folder;
-    match fs.is_file whole with
-      | true  -> some whole
-      | false -> match text.has "M-" front with
-        | false -> none
-        | true  -> (
-          let plain := path.join (string.view (unspelled front)) folder;
-          match fs.is_file plain with
-            | true  -> some plain
-            | false -> none
-        )
-  )
+let real : str -> str -> option string / alloc, existing, fail oom, state :=
+  | folder front -> match existing (path.join front folder) with
+    | some found -> some found
+    | none -> match text.has "M-" front with
+      | true  -> existing (path.join (string.view (unspelled front)) folder)
+      | false -> none
 
 // M-C is the byte of C with the highest bit, and M^X that of a control character.
 let unspelled : str -> string / alloc, fail oom, state :=
