@@ -1,0 +1,258 @@
+// Builds portusage and its tests, and runs them. In the root of the repository:
+//
+//   lyr run test/run.lyr -- "$lyr"
+//
+// with the path of the compiler. It stops at the first step that fails.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  task.(async, future, race),
+  text.(str, string),
+)
+let env.std.(
+  fs, fs.path,
+  host.(
+    argument, command, exit, failure, in_directory, print, program, success, warn,
+    with_argument, with_input_from, with_output_to
+  ),
+  list,
+  list.(cons, list, nil),
+  process, text, time,
+)
+
+// The folder and the command of each step. MODULES are those of the program, each behind
+// the ones that it imports. They find each other only if the command runs in src.
+let steps : str := """
+  .   LYR build src/portusage.lyr --out .work/portusage
+  .   LYR build test/server.lyr --out .work/server
+  .   LYR build test/whole.lyr --out .work/whole
+  .   LYR build test/sources.lyr --out .work/sources
+  src LYR build MODULES ../test/parts.lyr --out ../.work/parts
+  src LYR build MODULES ../test/layout.lyr --out ../.work/layout
+  .   .work/sources
+  .   .work/parts
+  .   .work/layout
+
+  """
+
+let modules :
+  str :=
+  "octets.lyr label.lyr title.lyr words.lyr paint.lyr flow.lyr git.lyr lsof.lyr reply.lyr ask.lyr command.lyr ports.lyr memory.lyr detail.lyr groups.lyr"
+
+// The folder of the test. Who makes it runs, and a second run waits until it is gone.
+let top : str := "/private/tmp/portusage-test"
+
+// The files of src that the compiler must refuse, each with the function and the effect
+// that the error has to name. A new file src/reject_*.lyr needs a line here.
+let refused : str := """
+  reject.lyr Calling called has the effect net,
+
+  """
+
+let main :
+  () -> exit / alloc, async, diverge, fail oom, fs.read, fs.write, io, process :=
+  | () -> match argument 0 with
+    | none     -> (
+      warn "usage: lyr run test/run.lyr -- PATH_TO_LYR";
+      failure 2
+    )
+    | some lyr -> match has_folder 180 with
+      | false -> (
+        warn "${top} is still there. Remove it if no other test runs";
+        failure 1
+      )
+      | true  -> (
+        let right := all_steps (ref lyr) steps ∧ all_refused (ref lyr) ∧ whole 41;
+        clear ();
+        match right with
+          | true  -> (
+            let _ := print "all as expected\n";
+            success
+          )
+          | false -> (
+            let _ := print "not as expected\n";
+            failure 1
+          )
+      )
+
+// Try it once a second.
+let has_folder : u32 -> bool / alloc, async, diverge, fail oom, fs.write, io :=
+  | 0    -> false
+  | left -> match fs.create_dir "${top}" with
+    | ok _  -> true
+    | err _ -> (
+      match left with
+        | 180 -> warn "waits for another run of this test"
+        | _   -> ();
+      process.sleep (time.duration (nanoseconds := 1000000000,));
+      has_folder (left - 1)
+    )
+
+let all_steps :
+  ref string -> str -> bool / alloc, async, diverge, fail oom, io, process :=
+  | lyr lines -> match text.cut "\n" lines with
+    | none -> true
+    | some (line, rest) -> match process.run (step lyr line) with
+      | ok 0 -> all_steps lyr rest
+      | _    -> (
+        warn "failed: ${line}";
+        false
+      )
+
+let step : ref string -> str -> command / alloc, diverge, fail oom :=
+  | lyr line -> (
+    let (folder, line) := word line;
+    let line := text.replace "MODULES" modules line;
+    let (name, words) := word (string.view line);
+    let name := match name with
+      | "LYR" -> "${lyr}"
+      | _     -> "${name}";
+    program name
+      |> with_words words
+      |> in_directory "${folder}"
+  )
+
+let with_words : str -> command -> command / alloc, diverge, fail oom :=
+  | "" start    -> start
+  | words start -> (
+    let (first, rest) := word words;
+    with_words rest (start |> with_argument "${first}")
+  )
+
+let word : str -> (str, str) :=
+  | line -> match text.cut " " line with
+    | some (first, rest) -> (first, text.trim_start rest)
+    | none               -> (line, "")
+
+// From here on: what must not build.
+
+// Every file with such a name, so that none is there without a line.
+let all_refused :
+  ref string -> bool / alloc, async, diverge, fail oom, fs.read, io, process :=
+  | lyr -> match fs.glob "reject*.lyr" "src" with
+    | err _    -> false
+    | ok nil   -> false
+    | ok files -> each_refused lyr files
+
+let each_refused :
+  ref string -> list string -> bool / alloc, async, diverge, fail oom, io, process :=
+  | _ nil -> true
+  | lyr (cons (file, rest)) -> match is_refused lyr (string.view file) with
+    | true  -> (
+      let _ := print "ok ${file} is refused for its effect\n";
+      each_refused lyr rest
+    )
+    | false -> (
+      let _ := print "FAIL ${file} is refused for its effect\n";
+      false
+    )
+
+let words_for : str -> str -> option str / diverge :=
+  | name lines -> match text.cut "\n" lines with
+    | none -> none
+    | some (line, rest) -> match word line with
+      | (first, words) when text.equal first name -> some words
+      | _                                         -> words_for name rest
+
+// The compiler writes its errors to the error stream, which a command cannot catch. So
+// script gives it a terminal for both.
+let is_refused : ref string -> str -> bool / alloc, async, diverge, fail oom, process :=
+  | lyr file -> (
+    let words := "-q /dev/null ${lyr} build ${file} --out .work/refused";
+    let build := program "/usr/bin/script" |> with_words (string.view words);
+    match process.output (build |> with_input_from "/dev/null") with
+      | err _    -> false
+      | ok ended -> match words_for (path.name file) refused with
+        | none      -> false
+        | some said -> 0 < ended.status ∧ only_error said (string.view ended.text)
+  )
+
+// Whether this error is there and no other one.
+let only_error : str -> str -> bool / alloc, diverge, fail oom :=
+  | words output -> match text.cut "error[" output with
+    | none -> false
+    | some (_, rest) -> (
+      let wanted := "N30] ${words}";
+      text.starts (string.view wanted) rest ∧ ¬(text.has "error[" rest)
+    )
+
+// From here on: the test of the whole program. Its ports start with the same two digits,
+// the first ones that nobody uses.
+let whole :
+  u32 -> bool / alloc, async, diverge, fail oom, fs.read, fs.write, io, process :=
+  | 49     -> (
+    warn "no free ports";
+    false
+  )
+  | number -> match is_free number with
+    | true  -> in_folder "${number}0"
+    | false -> whole (number + 1)
+
+// Whether nobody listens at these ports. The output of lsof goes to a file, since
+// process.output gives an empty text for it.
+let is_free : u32 -> bool / alloc, async, diverge, fail oom, fs.read, process :=
+  | number -> (
+    let used := "${top}/used";
+    let all  := program "/usr/sbin/lsof" |> with_words "-nP -iTCP -sTCP:LISTEN";
+    runs (all |> with_output_to used);
+    match fs.read_to_string used with
+      | err _    -> false
+      | ok lines -> (
+        let front := ":${number}";
+        text.has "LISTEN" (string.view lines)
+          ∧ ¬(text.lines (with_use (string.view front)) false (string.view lines))
+      )
+  )
+
+let with_use : str -> bool -> str -> bool / diverge :=
+  | front so_far line -> so_far ∨ (text.has "LISTEN" line ∧ text.has front line)
+
+// An agent may have started this test, and then each server would have its mark. So the
+// test runs below a program that is killed as soon as the test has started. That leaves
+// the test without a parent, and this waits for its end by a file.
+let in_folder :
+  string -> bool / alloc, async, diverge, fail oom, fs.read, fs.write, process :=
+  | base -> (
+    let words   := "launch ${top} ${base}";
+    let started := future (until_there "${top}/started" 500);
+    let parent  := future (
+      runs (program ".work/whole" |> with_words (string.view words))
+    );
+    (race (started, parent)).await;
+    let _ := fs.write_text "${top}/alone" "";
+    until_there "${top}/ended" 6000;
+    fs.exists "${top}/all_done" ∧ ¬(fs.exists "${top}/wrong")
+  )
+
+let runs : command -> () / alloc, async, fail oom, process :=
+  | start -> (
+    let _ := process.run start;
+    ()
+  )
+
+// Look for a file so many times, every 20 milliseconds.
+let until_there : string -> u32 -> () / alloc, async, diverge, fail oom, fs.read :=
+  | _ 0 -> ()
+  | path left -> match fs.exists path with
+    | true  -> ()
+    | false -> (
+      process.sleep (time.duration (nanoseconds := 20000000,));
+      until_there path (left - 1)
+    )
+
+// Stop what is left, as the servers of an agent that was killed. Each has the folder of
+// this run in its command, and nothing else has.
+let clear : () -> () / alloc, async, diverge, fail oom, fs.write, fs.read, process :=
+  | () -> (
+    let words := "-9 -f ${top}";
+    runs (program "/usr/bin/pkill" |> with_words (string.view words));
+    let _ := fs.set_permissions 448 "${top}/closed home";
+    let _ := fs.set_permissions 448 "${top}/home/Library/Caches/portusage";
+    let _ := fs.remove_dir_all "${top}";
+    ()
+  )

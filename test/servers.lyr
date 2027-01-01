@@ -1,0 +1,204 @@
+// The servers of the test, and how they start. test/server.lyr is the program behind node,
+// claude, teapot and kettle: a copy of it has the name that portusage is to see.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(i64, u32),
+  option.(none, option, some),
+  result.(err, ok),
+  task.(async, future, join),
+  text.(str, string),
+)
+let env.std.(
+  host.(command, in_directory, program, with_argument, with_input_from),
+  num.u32, process, text, time,
+)
+
+// The last two digits of its port, the second in which it starts, its folder and its
+// command. All servers of one second have the same age, so the order of the projects is
+// always the same. An agent starts those with a -.
+//
+// In a command ~ is a blank, TOP the folder of the test and BASE all digits of a port but
+// the last two. What a server says and where it listens stands in test/server.lyr.
+let table : str := """
+  01 0 shop node web.js says normal
+  02 0 shop node web.js says normal on six
+  03 0 shop node web.js says normal on all
+  04 0 shop node web.js says normal on dual
+  05 0 shop node web.js says normal on both
+  06 0 shop node web.js says untitled
+  07 0 shop node web.js says slow
+  08 0 shop node web.js says half
+  09 0 shop node web.js says split
+  10 0 shop node web.js says keeps
+  11 0 shop node web.js says endless
+  12 0 shop node web.js says hop
+  13 0 shop node web.js says hops
+  14 0 shop node web.js says elsewhere
+  15 0 shop node web.js says silence
+  16 0 shop node web.js says injected
+  17 0 shop node web.js says escape
+  18 0 shop node web.js says normal on two
+  20 0 shop node web.js says missing
+  21 0 shop node web.js says far
+  22 0 shop node web.js says nothing
+  23 0 shop node web.js says nowhere
+  24 0 shop node web.js says banner
+  25 0 shop node web.js says closes
+  26 0 shop node web.js says secure
+  27 0 shop node web.js says never
+  28 0 shop node web.js says never on dual
+  30 1 shop /usr/bin/nc -d 127.0.0.1 BASE27
+  31 1 shop /usr/bin/nc -d 127.0.0.1 BASE28
+  32 1 shop /usr/bin/nc -d -p BASE02 127.0.0.1 BASE27
+  33 1 shop /usr/bin/nc -d 127.0.0.1 BASE72
+  40 0 plain node TOP/plain/my~web~server.js s3cretValue --name a says normal
+  41 0 plain node web.js --key=s3cretValue --name=cart s3cretValue says normal
+  42 0 plain node web.js --token s3cretValue --names s3cretValue says normal
+  43 0 plain node 庭~é.js says normal
+  44 0 cart node web.js says japanese
+  45 0 shop/deep/er node web.js says normal
+  46 0 loose node web.js says normal
+  47 0 庭~plan node web.js says normal
+  48 0 plain teapot - says json
+  49 0 plain kettle - says normal
+  50 0 farm node apps/search/server.ts says missing
+  51 0 farm node vite.js says normal
+  52 0 farm node gallery says elsewhere
+  53 0 farm node apps/server/server.ts says broken call BASE50
+  54 0 farm node web/src/index.js says json on all call BASE51
+  55 0 farm node tools/worker.js --name mail says never
+  56 0 farm node tools/worker.js --name=stock says never on all
+  57 0 farm node tools/worker.js says never on two
+  59 0 farm node tools/worker.js --name ready says normal
+  61 0 mixed node web.js says json
+  62 1 mixed node web.js says json call BASE50
+  63 2 twin node web.js says json
+  64 2 twin node web.js says json
+  65 0 agents claude - starts 70 71
+  66 0 agents node TOP/bin/codex starts 71 72
+  67 0 fleet claude - starts 80 83
+  68 0 fleet node TOP/bin/codex starts 83 85
+  70 - agents node one.js says normal
+  71 - agents node two.js says json on all call BASE70
+  72 0 agents node hand.js says json
+  73 - agents node orphan.js says json
+  74 - agents claude - starts 73 74
+  80 - fleet node worker.js says never
+  81 - fleet node worker.js says never
+  82 - fleet node worker.js says never
+  83 - fleet node worker.js says json
+  84 - fleet node worker.js says json
+  85 0 fleet node worker.js says json
+  86 0 fleet node worker.js says json
+  87 0 fleet node worker.js says json
+
+  """
+
+// Run the servers from one number up to another until they end. Halves keep the calls
+// shallow. An agent starts all of its own at once.
+let {pub} crew :
+  bool -> string -> string -> u32 -> u32 ->
+    () / alloc, async, diverge, fail oom, process :=
+  | agent top base from stop when from + 1 < stop -> (
+    let middle := from + ((stop - from) >> 1);
+    let first  := future (crew agent "${top}" "${base}" from   middle);
+    let later  := future (crew agent "${top}" "${base}" middle stop);
+    let _      := (join (first, later)).await;
+    ()
+  )
+  | agent top base number _ -> match line_of number with
+    | none -> ()
+    | some line -> (
+      let (second, line) := word line;
+      match (agent, u32.parse second) with
+        | (true, _) -> run_line top base number line
+        | (_, ok second) -> (
+          pause (second * 1000);
+          run_line top base number line
+        )
+        | _              -> ()
+    )
+
+// Run one server until it ends, whatever its second is.
+let {pub} run_one :
+  string -> string -> u32 -> () / alloc, async, diverge, fail oom, process :=
+  | top base number -> crew true top base number (number + 1)
+
+let run_line :
+  string -> string -> u32 -> str -> () / alloc, async, diverge, fail oom, process :=
+  | top base number line -> (
+    let quiet := command_of top base number line |> with_input_from "/dev/null";
+    let _     := process.output quiet;
+    ()
+  )
+
+// The line of a number in the table, without the number.
+let line_of : u32 -> option str / diverge :=
+  | number -> line_in number table
+
+let line_in : u32 -> str -> option str / diverge :=
+  | number lines -> match text.cut "\n" lines with
+    | none -> none
+    | some (line, rest) -> (
+      let (digits, known) := word line;
+      match u32.parse digits with
+        | ok n when n = number -> some known
+        | _                    -> line_in number rest
+    )
+
+// Whether the table has a server with this number that says something, so that it tells
+// when it is ready.
+let {pub} tells : u32 -> bool / diverge :=
+  | number -> match line_of number with
+    | none      -> false
+    | some line -> text.has " says " line
+
+let word : str -> (str, str) :=
+  | line -> match text.cut " " line with
+    | some found -> found
+    | none       -> (line, "")
+
+// A server gets its place behind its own words.
+let command_of : string -> string -> u32 -> str -> command / alloc, diverge, fail oom :=
+  | top base number line -> (
+    let (folder, line) := word line;
+    let (name, words) := word line;
+    let place := match text.starts "/" name with
+      | true  -> ""
+      | false -> " port ${port_of base number} base BASE top TOP";
+    let whole := "${words}${place}";
+    program (path_of top name)
+      |> with_words top base (string.view whole)
+      |> in_directory "${top}/${spelled top base folder}"
+  )
+
+let {pub} port_of : ref string -> u32 -> string / alloc, fail oom :=
+  | base number when number < 10 -> "${base}0${number}"
+  | base number -> "${base}${number}"
+
+let path_of : ref string -> str -> string / alloc, fail oom :=
+  | top name -> match text.starts "/" name with
+    | true  -> "${name}"
+    | false -> "${top}/bin/${name}"
+
+// The words of a command behind a program, as the table spells them.
+let {pub} with_words :
+  ref string -> ref string -> str -> command -> command / alloc, diverge, fail oom :=
+  | _ _ "" start -> start
+  | top base words start -> (
+    let (first, rest) := word words;
+    with_words top base rest (start |> with_argument (spelled top base first))
+  )
+
+let spelled : ref string -> ref string -> str -> string / alloc, fail oom :=
+  | top base word -> (
+    let blanks := text.replace "~" " " word;
+    let placed := text.replace "TOP" (string.view top) (string.view blanks);
+    text.replace "BASE" (string.view base) (string.view placed)
+  )
+
+let {pub} pause : u32 -> () / async :=
+  | ms -> process.sleep (time.duration (nanoseconds := i64 ms * 1000000,))
