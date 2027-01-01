@@ -73,7 +73,7 @@ let {pub} shown :
     let rows    := list.reverse (list.look (with_row processes seen) nil seen);
     let titles  := list.fold in_order nil (list.look with_group nil (ref rows));
     let w       := places_for columns (ref rows);
-    "\n"
+    ""
       |> section colors "🌐 Open in Browser:" (
         pages_of colors (ref w) (ref rows) (ref titles) ""
       )
@@ -81,10 +81,10 @@ let {pub} shown :
         rest_of colors columns (ref titles) (ref rows)
       )
       |> section colors "💻 Mac and Apps:" (apps_of colors columns (ref rows))
-      |> legend colors columns (ref rows)
   )
 
-// A title with a rule as wide as it is, and what belongs there. An empty one is left out.
+// A blank line, a title with a rule as wide as it is, and what belongs there. An empty
+// one is left out.
 let section : bool -> str -> string -> string -> string / alloc, fail oom :=
   | _ _ "" so_far -> so_far
   | colors title content so_far -> (
@@ -94,7 +94,7 @@ let section : bool -> str -> string -> string -> string / alloc, fail oom :=
         |> paint.word colors bold 0 title
         |> paint.ended;
     let rule := paint.on colors faint (string.view rule);
-    "${so_far}${head}${rule}\n${content}\n"
+    "${so_far}\n${head}${rule}\n${content}"
   )
 
 // From here on: the facts of a row.
@@ -568,7 +568,7 @@ let fold_line :
       with_entry colors columns mixed rows r indent
     ) (true, start) rows;
     line
-      |> with_sign (is_marked r) colors columns indent 3 (by r.mark) ""
+      |> mark_behind colors columns indent r
       |> paint.ended
   )
 
@@ -636,33 +636,15 @@ let with_app :
       )
   )
 
-// From here on: the last line and the widths.
+// From here on: the marks and the widths.
 
-let legend : bool -> u32 -> ref (list row) -> string -> string / alloc, fail oom :=
-  | colors columns rows so_far -> (
-    let lan  := list.any (| (r : ref row) -> r.network) rows;
-    let mark := list.any is_marked rows;
-    let line :=
-      paint.blank ()
-        |> with_sign lan colors columns 0 4 "LAN" " open to other devices"
-        |> with_sign mark colors columns 0 4 "by Claude/Codex" " started by that agent";
-    match line.at with
-      | 0 -> so_far
-      | _ -> "${so_far}${line.text}\n"
+// The mark behind the ports of a line, as one piece.
+let mark_behind : bool -> u32 -> u32 -> ref row -> line -> line / alloc, fail oom :=
+  | colors columns indent r so_far when is_marked r -> (
+    let new := paint.blank () |> paint.word colors yellow 0 (by r.mark);
+    flow.entry columns indent 3 false (cons (new, nil)) so_far
   )
-
-// A mark and words about it, as one piece.
-let with_sign :
-  bool -> bool -> u32 -> u32 -> u32 -> str -> str -> line -> line / alloc, fail oom :=
-  | false _ _ _ _ _ _ so_far -> so_far
-  | _ colors columns indent gap mark words so_far -> (
-    let new :=
-      paint.blank ()
-        |> paint.word colors yellow 0 mark
-        |> paint.word colors faint 0 words;
-    let first := decide_bool (so_far.at = 0);
-    flow.entry columns indent gap first (cons (new, nil)) so_far
-  )
+  | _ _ _ _ so_far -> so_far
 
 let is_marked : ref row -> bool :=
   | r -> 0 < str.len (by r.mark)

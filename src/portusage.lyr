@@ -34,6 +34,9 @@ let help : str := """
   of your projects, and the last one those of all other programs. Behind the arrow stands
   who is connected at this moment. The age is that of the process.
 
+  A port with LAN accepts connections from other devices. One with by Claude or by Codex
+  was started by that agent.
+
   A server gets one request for its page after its start. The answer is remembered in
   ~/Library/Caches/portusage/.
 

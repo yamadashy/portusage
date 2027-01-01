@@ -203,17 +203,17 @@ def facts_of(output):
 
 
 def sections_of(output):
-    """The lines of each section below its rule, and the lines behind the last one."""
+    """The lines of each section below its rule."""
     found = {}
-    for title, _, body in re.findall(r"^(\S+ [^\n]*:)\n(─+)\n(.*?\n)\n(?=\S|\Z)", output, re.M | re.S):
+    for title, _, body in re.findall(r"^(\S+ [^\n]*:)\n(─+)\n(.*?\n)(?=\n\S|\Z)", output, re.M | re.S):
         found[title] = body
-    return found, output.split("\n\n")[-1].splitlines()
+    return found
 
 
 def blocks_of(output):
     """The lines of each project behind its title, without ages, with two blanks for every gap."""
     found = {}
-    for part in sections_of(output)[0].get(BACKGROUND, "").strip("\n").split("\n\n"):
+    for part in sections_of(output).get(BACKGROUND, "").strip("\n").split("\n\n"):
         title, *lines = part.split("\n")
         lines = [re.sub(r"(?<=\S)   *", "  ", re.sub(r" +\d+[smhd]$", "", line)) for line in lines]
         found[re.sub(r" +\d+[smhd]$", "", title).strip()] = lines
@@ -222,7 +222,7 @@ def blocks_of(output):
 
 def pages_of(output):
     """The cells of each page by its port: title, project, age and marks."""
-    lines = sections_of(output)[0].get(OPEN, "").splitlines()
+    lines = sections_of(output).get(OPEN, "").splitlines()
     return {int(line.split()[0].rsplit(":", 1)[1]): re.split("  +", line.strip())[1:] for line in lines}
 
 
@@ -351,7 +351,7 @@ def main(program):
         check("status", status, 0)
         check("within 3 seconds", took < 3, True)
         print(f"     {took:.2f} s")
-        blocks, pages_in, (parts, last) = blocks_of(output), pages_of(output), sections_of(output)
+        blocks, pages_in, parts = blocks_of(output), pages_of(output), sections_of(output)
         check("sections", list(parts), [OPEN, BACKGROUND, APPS])
         check("a rule as wide as its title", [wide(rule) for rule in re.findall("^─+$", output, re.M)], [wide(title) for title in parts])
         no_age = lambda cells: [cell for cell in cells if not re.fullmatch(r"\d+s", cell)]
@@ -387,7 +387,7 @@ def main(program):
         check("nothing about the ports without a page", words_out, [])
         check("japanese title is cut", (pages_in[long][0][-1], wide(pages_in[long][0]) <= 40), ("…", True))
         check("a user that does not listen", all(f"← {own[:-3]}" in output or port not in rows for port in used), True)
-        check("last line", output.splitlines()[-1], "LAN open to other devices    by Claude/Codex started by that agent")
+        check("one blank line before each section and none at the end", (len(re.findall(r"(?:\A|[^\n]\n)\n(?=\S)", output)), output.endswith("\n\n")), (len(parts), False))
         got = [re.sub(r" \d+s\b", "", line) for line in blocks["agents"]]
         check("a page of an agent", no_age(pages_in[one]), ["Garden plan", "agents", "by Claude"])
         check("agents", got, [line for _, line in sorted([(two_by, f"    {two_by} LAN  two  two.py  by Codex"), (hand, f"    {hand}  hand  hand.py"), (orphan, f"    {orphan}  orphan  orphan.py")])])
@@ -430,8 +430,8 @@ def main(program):
         for columns in (0, 5, 39):
             narrow, status, _ = run(program, mine, home=home, columns=columns)
             bare = SEQUENCE.sub("", narrow)
-            check(f"{columns} columns count as unknown", (status, "oom" in narrow, [line for line in bare.splitlines() if line.startswith("LAN open")], max(map(wide, bare.splitlines())) <= 100),
-                  (0, False, [output.splitlines()[-1]], True))
+            check(f"{columns} columns count as unknown", (status, "oom" in narrow, bool(re.search(rf"^  http://localhost:{one} +Garden plan", bare, re.M)), max(map(wide, bare.splitlines())) <= 100),
+                  (0, False, True, True))
         bare = SEQUENCE.sub("", run(program, mine, home=home, columns=40)[0])
         check("40 columns are not", max(map(wide, bare.splitlines())) <= 40, True)
         check("nor do they cut an address", [port for port in pages_in if not re.search(rf"^  http://localhost:{port}$", bare, re.M)], [])
