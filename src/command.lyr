@@ -322,7 +322,7 @@ let last : u32 -> str -> str :=
   | left line when left ≤ str.len line -> behind (str.len line - left) line
   | _ _ -> ""
 
-// The path, and how many bytes of the line stand behind it.
+// The path, and how many bytes of the line stand behind it, with the blank there.
 let script_in :
   u32 -> str -> str -> option (string, u32) / alloc, fail oom, existing, state :=
   | 0 _ _ -> none
@@ -333,7 +333,8 @@ let script_in :
       | flag    -> script_in (left - 1) folder rest
       | pair    -> script_in (left - 1) folder (behind_word rest)
       | module  -> (
-        let (name, later) := word rest;
+        let (name, _) := word rest;
+        let later     := behind (str.len name) (text.trim_start rest);
         match is_module name with
           | true  -> some ("${name}", str.len later)
           | false -> none
