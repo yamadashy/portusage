@@ -52,7 +52,9 @@ portusage 3000     # all that is known about one port
 portusage --help
 ```
 
-Set `NO_COLOR` to turn off colors.
+In a terminal, the page of one port has a QR code that opens it on a phone in the same network, if other devices can reach the server.
+
+Set `NO_COLOR` to turn off colors, and with them the code.
 
 ## What it does on the network
 
