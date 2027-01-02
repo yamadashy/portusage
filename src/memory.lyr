@@ -12,7 +12,7 @@ let env.core.(
   text.(str, string),
   universe.(type),
 )
-let env.std.(fs, list, list.(cons, list, nil), num.u32, option, text)
+let env.std.(fs, fs.path, list, list.(cons, list, nil), num.u32, option, text)
 let env.(
   ask,
   command.(process),
@@ -186,9 +186,16 @@ let has_folder : ref string -> bool / alloc, fail oom, fs.read, fs.write :=
     | true  -> true
     | false -> made folder
 
+// The two folders above it are there on every Mac, but a new home may have none.
 let made : ref string -> bool / alloc, fail oom, fs.read, fs.write :=
-  | folder -> match fs.create_dir_all folder with
-    | err _ -> false
-    | ok _  -> match fs.set_permissions 448 folder with
-      | ok _  -> true
-      | err _ -> false
+  | folder -> (
+    let above := path.folder (string.view folder);
+    let _     := fs.create_dir "${path.folder above}";
+    let _     := fs.create_dir "${above}";
+    let _     := fs.create_dir folder;
+    match fs.is_dir folder with
+      | false -> false
+      | true  -> match fs.set_permissions 448 folder with
+        | ok _  -> true
+        | err _ -> false
+  )
