@@ -349,6 +349,19 @@ let main :=
     with it "has the page that Tailscale publishes for a port at localhost alone"
       expect (top_of   (lab false 0  (published "mac"))) "${published_lab}"
       expect (has_code (lab true  80 (published "mac"))) "yes"
+    with it "has the address without TLS of a page that is published so"
+      expect (
+        named_in (lab false 0 (served "mac" "80" "HTTP" ""))
+      ) "http://mac.example.ts.net"
+      expect (
+        named_in (lab false 0 (served "mac" "8080" "HTTP" ""))
+      ) "http://mac.example.ts.net:8080"
+      expect (
+        named_in (lab false 0 (served "mac" "8443" "HTTPS" ""))
+      ) "https://mac.example.ts.net:8443"
+      expect (
+        named_in (lab false 0 (served "mac" "80" "HTTPS" ""))
+      ) "https://mac.example.ts.net:80"
     with it "says so if the whole internet can open that"
       expect (top_of (lab false 0 (opened "mac"))) "${public_lab}"
       expect (
@@ -395,6 +408,12 @@ let top_of : string -> string / alloc, diverge, fail oom :=
     | some (front, _) -> "${front}"
     | none            -> "no such line"
 
+// The address by Tailscale.
+let named_in : string -> string / alloc, diverge, fail oom :=
+  | page -> match text.cut "Tailscale   " (string.view (line_with "ts.net" page)) with
+    | some (_, address) -> "${address}"
+    | none              -> "no such line"
+
 // The last line of a page that has a word.
 let line_with : str -> string -> string / alloc, diverge, fail oom :=
   | word page -> text.lines (or_line word) "" (string.view page)
@@ -425,19 +444,24 @@ let both : str := """
 // What Tailscale says if it publishes the port 3000 at a name, and if that is open to the
 // whole internet.
 let published : str -> string / alloc, fail oom :=
-  | name -> served name ""
+  | name -> served name "443" "HTTPS" ""
 
 let opened : str -> string / alloc, fail oom :=
   | name -> (
     let line := "\"${name}.example.ts.net:443\": true";
-    served name (string.view line)
+    served name "443" "HTTPS" (string.view line)
   )
 
-let served : str -> str -> string / alloc, fail oom :=
-  | name line -> """
+let served : str -> str -> str -> str -> string / alloc, fail oom :=
+  | name port kind line -> """
     {
+      "TCP": {
+        "${port}": {
+          "${kind}": true
+        }
+      },
       "Web": {
-        "${name}.example.ts.net:443": {
+        "${name}.example.ts.net:${port}": {
           "Handlers": {
             "/": {
               "Proxy": "http://127.0.0.1:3000"
