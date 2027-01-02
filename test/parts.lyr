@@ -379,6 +379,7 @@ let commands :=
     expect (ran "web.js s3cret --name=cart b") "web.js cart, web, /code/web.js"
     expect (ran "web.js --names s3cret")       "web.js, web, /code/web.js"
     expect (ran "web.js --names x --name y")   "web.js y, web, /code/web.js"
+    expect (ran "web.js --names x --name")     "web.js, web, /code/web.js"
     expect (ran "--inspect web.js")        "web.js, web, /code/web.js"
     expect (ran "-r tools/hook.js web.js") "web.js, web, /code/web.js"
     expect (ran "-e s3cret web.js")        "node, node, "

@@ -155,7 +155,7 @@ let script_or : str -> str -> ran / alloc, fail oom, existing, state :=
   | folder arguments -> match script_in (str.len arguments) folder arguments with
     | none -> nothing ()
     | some (found, left) -> (
-      let called := name_in left (last left arguments);
+      let called := name_in (last left arguments);
       ran (file := found, called := "${called}")
     )
 
@@ -234,16 +234,13 @@ let in_module : ascii.class -> bool :=
   | ascii.mark         -> true
   | _                  -> false
 
-// The value of --name, up to the next blank, or "". rest starts with a blank.
-let name_in : u32 -> str -> str :=
-  | 0 _ -> ""
-  | left rest -> match text.cut " --name" rest with
-    | none -> ""
-    | some (_, later) ->
-      match (text.drop_start " " later, text.drop_start "=" later) with
-        | (some value, _) -> first_word value
-        | (_, some value) -> first_word value
-        | _               -> name_in (left - 1) later
+// The value of --name, up to the next blank, or "".
+let name_in : str -> str :=
+  | "${_} --name${later}" -> match later with
+    | " ${value}"  -> first_word value
+    | "=${joined}" -> first_word joined
+    | _            -> name_in later
+  | _                     -> ""
 
 let first_word : str -> str :=
   | line -> match text.cut " " line with
