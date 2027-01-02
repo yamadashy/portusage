@@ -1,0 +1,82 @@
+// How other devices reach a port, as ifconfig and Tailscale know it. Nothing here has an
+// effect on anything.
+let env.core.(
+  bool.(bool, false),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  result.(ok),
+  text.(str, string),
+)
+let env.std.text
+let env.(label, label.(own, safe, safe_str, view), lan, lsof.(tcp_port), octets)
+
+// What ifconfig says of the network cards of this Mac, and what Tailscale says of the ports
+// that it publishes. Each is "" without an answer.
+let {pub} heard := (
+  cards  : string,
+  served : string,
+)
+
+// The address of a port by Tailscale, or "", and whether the whole internet can open it. It
+// is that of a page that Tailscale publishes, or else that of this Mac there for a server
+// that listens everywhere, at *.
+let {pub} page_of :
+  str -> safe_str -> tcp_port -> ref heard -> (safe, bool) / alloc, fail oom, state :=
+  | host scheme port far -> (
+    let served := string.view far.served;
+    match str.slice 0 (place_of 6 port served) served with
+      | ok front when text.has "\"Handlers\": {" front -> published front served
+      | _ -> (here host scheme port (string.view far.cards), false)
+  )
+
+let here : str -> safe_str -> tcp_port -> str -> safe / alloc, fail oom :=
+  | "*" scheme port cards ->
+    label.address scheme (label.plain_only (lan.tail_in cards)) port
+  | _ _ _ _ -> label.nothing ()
+
+// The page whose server stands behind this part of the answer. A browser takes the port 443
+// by itself.
+let published : str -> str -> (safe, bool) / alloc, fail oom, state :=
+  | front served -> (
+    let (rest, path) := name_in front;
+    let (_, host) := name_in (octets.before_last "\"handlers\"" rest);
+    let open   := "\"${host}\": true";
+    let public := text.has (string.view open) served;
+    let path   := label.clean (octets.without "/" path);
+    (
+      label.joined (own "https://") (
+        label.plain_only (octets.without ":443" host)
+      ) (view path),
+      public,
+    )
+  )
+
+// Tailscale answers in JSON. There the name of a host stands above its paths, and a path
+// above the server that answers there. This is the offset of a port of this Mac, or 0 if it
+// is not published.
+let place_of : u32 -> tcp_port -> str -> u32 / alloc, fail oom :=
+  | 0 _ _ -> 0
+  | left port served -> (
+    let host := match left with
+      | 1 -> "localhost"
+      | 2 -> "localhost"
+      | 3 -> "[::1]"
+      | 4 -> "[::1]"
+      | _ -> "127.0.0.1";
+    let end := match left & 1 with
+      | 0 -> "\""
+      | _ -> "/";
+    let server := "//${host}:${port}${end}";
+    match octets.find (string.view server) 0 (str.bytes served) with
+      | some at -> at
+      | none    -> place_of (left - 1) port served
+  )
+
+// The last name that has something below it, and what stands before that.
+let name_in : str -> (str, str) :=
+  | front -> match octets.cut_last "\"" (octets.before_last "\": {" front) with
+    | some parts -> parts
+    | none       -> ("", "")

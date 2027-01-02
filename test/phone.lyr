@@ -1,22 +1,23 @@
-// Tests what only the view of one port needs: the QR code for a phone, and the address of
-// this Mac in what ifconfig prints. The codes come from another program, the package
-// qrcode of Python, with the same size, level and mask.
+// Tests what only the view of one port needs: the QR code for a phone, the addresses of
+// this Mac in what ifconfig prints, and the pages in what Tailscale prints. The codes come
+// from another program, the package qrcode of Python, with the same size, level and mask.
 let env.core.(
   bool.(false, true),
-  effect.(diverge, fail),
+  effect.(diverge, fail, state),
   failure.(oom),
-  mem.(alloc),
+  mem.(alloc, ref),
   num.(u32),
   option.(none, some),
   text.(str, string),
 )
 let env.std.(testing.(expect, it, suite), text)
-let env.(lan, qr)
+let env.(label.(bare, own, view), lan, qr, reach, reach.(heard))
 
 let main :=
   | () -> with suite
     codes ()
     addresses ()
+    pages ()
 
 // An address, one of the longest, and a text of 32 bytes.
 let usual : str := """
@@ -255,8 +256,8 @@ let around :=
       ∨ qr.is_dark c along (qr.wide c - 1 - across)
       ∨ qr.is_dark c (qr.wide c - 1 - across) along
 
-// What ifconfig says of a card that is off, one without a network, a bridge, and one in a
-// network, each in its own order.
+// What ifconfig says of a card that is off, one without a network, a bridge, one in a
+// network, and those of two VPNs, each in its own order.
 let loopback : str := """
   lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384
   	inet 127.0.0.1 netmask 0xff000000
@@ -306,6 +307,24 @@ let wired : str := """
 
   """
 
+let other_vpn : str := """
+  utun3: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1380
+  	inet6 fe80::3%utun3 prefixlen 64 scopeid 0x13
+  	inet 100.100.0.3 --> 100.100.0.3 netmask 0xffffffff
+  	inet6 fd00:5e::3 prefixlen 64
+
+  """
+
+let tailscale : str := """
+  utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1280
+  	options=6460<TSO4,TSO6,CHANNEL_IO>
+  	inet6 fe80::4%utun4 prefixlen 64 scopeid 0x14
+  	inet 100.64.0.7 --> 100.64.0.7 netmask 0xffffffff
+  	inet6 fd7a:115c:a1e0::7 prefixlen 48
+  	nd6 options=201<PERFORMNUD,DAD>
+
+  """
+
 let addresses :=
   | () -> (
     with it "finds the address of the first card that is connected"
@@ -317,8 +336,127 @@ let addresses :=
       expect (address_in "${loopback}${off}${alone}${bridge}") ""
       expect (address_in "") ""
       expect (address_in "no line break") ""
-      expect (address_in "en0:\n\tinet \n\tstatus: active\n") ""
+      expect (address_in "en0:\n\tinet \n\tstatus: active\n") "";
+    with it "finds the address of Tailscale, and not that of another VPN"
+      expect (tail_in "${loopback}${wireless}${other_vpn}${tailscale}") "100.64.0.7"
+      expect (tail_in "${tailscale}${other_vpn}${wired}")   "100.64.0.7"
+      expect (tail_in "${loopback}${wireless}${other_vpn}") ""
+      expect (tail_in "") ""
+      expect (address_in "${other_vpn}${tailscale}${wireless}") "192.0.2.7"
+      expect (address_in "${other_vpn}${tailscale}") ""
   )
 
 let address_in : string -> string / alloc, fail oom :=
   | said -> "${lan.address_in (string.view said)}"
+
+let tail_in : string -> string / alloc, fail oom :=
+  | said -> "${lan.tail_in (string.view said)}"
+
+// What Tailscale says of four ports at one name, of one that the whole internet can open,
+// and of one that it publishes only while a command runs.
+let web : str := """
+  {
+    "TCP": {
+      "443": {
+        "HTTPS": true
+      },
+      "3000": {
+        "HTTPS": true
+      },
+      "8443": {
+        "HTTPS": true
+      }
+    },
+    "Web": {
+      "mac.example.ts.net:3000": {
+        "Handlers": {
+          "/": {
+            "Proxy": "http://[::1]:4001"
+          }
+        }
+      },
+      "mac.example.ts.net:443": {
+        "Handlers": {
+          "/": {
+            "Proxy": "http://127.0.0.1:47100"
+          },
+          "/files": {
+            "Path": "/srv/files"
+          },
+          "/notes/": {
+            "Proxy": "https+insecure://localhost:4002/inner"
+          },
+          "/庭": {
+            "Proxy": "http://localhost:4003"
+          }
+        }
+      },
+      "mac.example.ts.net:8443": {
+        "Handlers": {
+          "/": {
+            "Proxy": "https://[::1]:4004/"
+          }
+        }
+      }
+    },
+    "AllowFunnel": {
+      "mac.example.ts.net:8443": true
+    },
+    "Foreground": {
+      "00005e0053010000": {
+        "TCP": {
+          "10000": {
+            "HTTPS": true
+          }
+        },
+        "Web": {
+          "mac.example.ts.net:10000": {
+            "Handlers": {
+              "/": {
+                "Proxy": "http://127.0.0.1:4005"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+  """
+
+let pages :=
+  | () -> (
+    with it "finds the page at which Tailscale publishes a port"
+      expect (page "127.0.0.1" 47100 web) "https://mac.example.ts.net"
+      expect (page "127.0.0.1" 4001  web) "https://mac.example.ts.net:3000"
+      expect (page "127.0.0.1" 4002  web) "https://mac.example.ts.net/notes"
+      expect (page "127.0.0.1" 4003  web) "https://mac.example.ts.net/庭"
+      expect (page "127.0.0.1" 4005  web) "https://mac.example.ts.net:10000";
+    with it "says which one the whole internet can open"
+      expect (page "127.0.0.1" 4004 web) "https://mac.example.ts.net:8443 public";
+    with it "takes only the whole number of a port, and that of this Mac"
+      expect (page "127.0.0.1" 4710 web) ""
+      expect (page "127.0.0.1" 7100 web) ""
+      expect (page "127.0.0.1" 3000 web) ""
+      expect (page "127.0.0.1" 443  web) "";
+    with it "has the address of this Mac for a server that listens everywhere"
+      expect (page "*"         3000  web) "http://100.64.0.7:3000"
+      expect (page "*"         47100 web) "https://mac.example.ts.net"
+      expect (page "192.0.2.7" 3000  web) "";
+    with it "finds none in an answer of another form"
+      expect (page "127.0.0.1" 47100 "")     ""
+      expect (page "127.0.0.1" 47100 "{}\n") ""
+      expect (page "127.0.0.1" 47100 "//127.0.0.1:47100\"") ""
+      expect (page "127.0.0.1" 47100 """
+        {"Web":{"mac.example.ts.net:443":{"Handlers":{"/":{"Proxy":"http://127.0.0.1:47100"}}}}}
+        """) ""
+  )
+
+let page : str -> u32 -> str -> string / alloc, fail oom, state :=
+  | host number served when 0 < number ∧ number < 65536 -> (
+    let far := heard (cards := "${tailscale}", served := "${served}");
+    let (url, public) := reach.page_of host (own "http") number (ref far);
+    match public with
+      | true  -> "${bare (view url)} public"
+      | false -> "${bare (view url)}"
+  )
+  | _ _ _ -> "no port"

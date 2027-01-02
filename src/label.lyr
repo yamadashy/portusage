@@ -19,7 +19,7 @@ let env.std.(
   text.builder.(builder),
   text.characters, text.grapheme, text.utf8,
 )
-let env.(minus)
+let env.(minus, octets)
 
 // safe has a text of its own, and safe_str is a look at one, as string and str are.
 let {pub} safe : type := (text : string,)
@@ -61,6 +61,26 @@ let {pub} joined : safe_str -> safe_str -> safe_str -> safe / alloc, fail oom :=
 let {pub} joined_four :
   safe_str -> safe_str -> safe_str -> safe_str -> safe / alloc, fail oom :=
   | a b c d -> safe (text := "${a.text}${b.text}${c.text}${d.text}",)
+
+// A host with a port, and how to open it in a browser unless that is "". It is "" without a
+// host.
+let {pub} address : safe_str -> safe_str -> u32 -> safe / alloc, fail oom :=
+  | scheme host port -> match (scheme.text, host.text) with
+    | (_, "")       -> nothing ()
+    | ("",    host) -> safe (text := "${host}:${port}",)
+    | (front, host) -> safe (text := "${front}://${host}:${port}",)
+
+// The host of the first one in a list of such addresses.
+let {pub} first_host : ref safe -> safe_str :=
+  | s -> (
+    let first := octets.before ", " (string.view s.text);
+    safe_str (text := octets.before_last ":" first,)
+  )
+
+// A look at a text that is clean as it stands, or "" for any other one.
+let {pub} plain_only : str -> safe_str :=
+  | words when neat true 0 (str.bytes words) -> safe_str (text := words,)
+  | _                                        -> safe_str (text := "",)
 
 // Longer texts are cut before they are read. Nothing of that size is ever shown.
 let most : u32 := 4000
