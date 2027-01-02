@@ -15,7 +15,7 @@ let env.(
   ask, argv, command,
   argv.(existing),
   detail, groups,
-  label.(bare, copied, nothing, own, safe, view),
+  label.(bare, clean, copied, nothing, own, safe, view),
   lsof, paint, ports, wire,
 )
 
@@ -218,7 +218,7 @@ let main :=
     details ()
 
 // The view of all ports. An escape is shown as ^.
-let shown : bool -> u32 -> str -> string / alloc, diverge, fail oom :=
+let shown : bool -> u32 -> str -> string / alloc, diverge, fail oom, state :=
   | colors columns table -> (
     let seen := list.reverse (text.lines with_port nil table);
     let runs := cons (client (), nil);
@@ -228,7 +228,7 @@ let shown : bool -> u32 -> str -> string / alloc, diverge, fail oom :=
 
 let with_port :
   list (ports.port, ask.answer) -> str ->
-    list (ports.port, ask.answer) / alloc, diverge, fail oom :=
+    list (ports.port, ask.answer) / alloc, diverge, fail oom, state :=
   | so_far ""   -> so_far
   | so_far line -> (
     let (number, line) := word line;
@@ -243,7 +243,7 @@ let with_port :
 // What a port is, its name, its script, the value of --name and its project.
 let names := (safe, safe, safe, safe, safe)
 
-let names_of : str -> str -> (names, str) / alloc, fail oom :=
+let names_of : str -> str -> (names, str) / alloc, fail oom, state :=
   | project line -> (
     let (name, line) := word line;
     let (script, line) := word line;
@@ -268,7 +268,7 @@ let facts_of : str -> str -> (str, facts) / alloc, fail oom :=
 
 let row_of :
   lsof.tcp_port -> names -> facts -> str ->
-    (ports.port, ask.answer) / alloc, fail oom :=
+    (ports.port, ask.answer) / alloc, fail oom, state :=
   | number names facts title -> (port_of number names facts, answer_of title)
 
 let port_of : lsof.tcp_port -> names -> facts -> ports.port / alloc, fail oom :=
@@ -297,8 +297,8 @@ let port_of : lsof.tcp_port -> names -> facts -> ports.port / alloc, fail oom :=
     )
   )
 
-let fixed : str -> safe / alloc, fail oom :=
-  | words -> copied (own words)
+let fixed : str -> safe / alloc, fail oom, state :=
+  | words -> clean words
 
 // The next word of a line, or "" for a -.
 let word : str -> (str, str) :=
@@ -326,10 +326,10 @@ let agent_of : str -> str -> command.agent :=
   | _ "codex"  -> command.codex
   | _ _        -> command.nobody
 
-let answer_of : str -> ask.answer / alloc, fail oom :=
+let answer_of : str -> ask.answer / alloc, fail oom, state :=
   | "."   -> ask.without (own "no page (404)") (own "http")
   | "-"   -> ask.paged (nothing ())
-  | title -> ask.paged (copied (own title))
+  | title -> ask.paged (clean title)
 
 // A program that is connected and has no port.
 let client : () -> command.process / alloc, fail oom :=

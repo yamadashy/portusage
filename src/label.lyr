@@ -34,10 +34,12 @@ let {pub} bare : safe_str -> str :=
 let {pub} same : safe_str -> safe_str -> bool :=
   | one other -> text.equal one.text other.text
 
-// The one door around the cleaning: the fixed words of this program. No type can say that
-// a text stands in the source, so test/sources.lyr looks at every call.
-let {pub} own : str -> safe_str :=
-  | words -> safe_str (text := words,)
+// The one door around the cleaning: the fixed words of this program. The build asks each
+// caller for a proof that they are short. It knows the length of a text in the source and
+// not that of any other one, so a title or a path does not get through by mistake. A guard
+// would let it in, so test/sources.lyr looks at every call too.
+let {pub} own :=
+  | (words : str) {h @ 0 : str.len words < 40} : safe_str -> safe_str (text := words,)
 
 let {pub} nothing : () -> safe :=
   | () -> safe (text := "",)
