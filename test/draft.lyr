@@ -1,0 +1,124 @@
+// Tests how a file is replaced, with two runs in turn. Each step is one call here, so
+// nothing depends on which of them is faster.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, option, some),
+  result.(err, ok),
+  task.(async),
+  text.(str, string),
+)
+let env.std.(
+  cmp, fs, fs.path,
+  host.(command, program, with_argument),
+  list, process,
+  testing.(expect, it, suite),
+  text,
+)
+let env.(draft, memory)
+
+let main :=
+  | () -> with suite
+    with it "keeps the draft of a run while another one saves"
+      let folder := empty "turns"
+      let first  := draft.begin (string.view folder) "answers"
+      memory.save (string.view folder) "second\n"
+      expect (told folder) "answers 384 second, a draft 384 , "
+      let full := filled "first\n" first
+      expect (told folder) "answers 384 second, a draft 384 first, "
+      put full
+      expect (told folder) "answers 384 first, "
+    with it "keeps both drafts of two runs that begin at once"
+      let folder := empty "both"
+      let first  := draft.begin (string.view folder) "answers"
+      let second := draft.begin (string.view folder) "answers"
+      put (filled "first\n" first)
+      expect (told folder) "answers 384 first, a draft 384 , "
+      put (filled "second\n" second)
+      expect (told folder) "answers 384 second, "
+    with it "removes the drafts of runs that were killed an hour ago, and no others"
+      let folder := empty "killed"
+      let _      := draft.begin (string.view folder) "answers"
+      let _      := fs.write_text "${folder}/answers.new" "of an older version"
+      let _      := fs.write_text "${folder}/other.new"   "text"
+      make_old folder
+      let _ := draft.begin (string.view folder) "answers"
+      let _ := draft.begin (string.view folder) "answers"
+      expect (told folder) "a draft 384 , a draft 384 , other.new 420 text, "
+    with it "has no draft in a folder that is not there"
+      let folder := empty "gone"
+      let _      := fs.remove_dir folder
+      let new    := draft.begin (string.view folder) "answers"
+      expect (told_of new) "none"
+
+let filled :
+  str -> option draft.fresh -> option draft.ready / alloc, fail oom, fs.write :=
+  | _ none         -> none
+  | words (some d) -> draft.fill "${words}" d
+
+let put : option draft.ready -> () / fs.write :=
+  | none   -> ()
+  | some d -> draft.publish d
+
+let told_of : option draft.fresh -> string / alloc, fail oom :=
+  | none   -> "none"
+  | some _ -> "a draft"
+
+// A new folder that only the user can read.
+let empty : str -> string / alloc, diverge, fail oom, fs.read, fs.write :=
+  | name -> (
+    let folder := ".work/drafts/${name}";
+    let _      := fs.remove_dir_all folder;
+    let _      := fs.create_dir_all folder;
+    let _      := fs.set_permissions 448 folder;
+    folder
+  )
+
+// What is in a folder: each file with its permissions and its text. The names of drafts
+// differ from run to run.
+let told : ref string -> string / alloc, diverge, fail oom, fs.read :=
+  | folder -> match fs.glob "*" folder with
+    | err _    -> "no folder"
+    | ok paths -> (
+      let sorted := list.sort by_name paths;
+      list.look with_file "" (ref sorted)
+    )
+
+let by_name : ref string -> ref string -> cmp.ordering :=
+  | a b -> cmp.texts (string.view a) (string.view b)
+
+let with_file : string -> ref string -> string / alloc, diverge, fail oom, fs.read :=
+  | so_far file -> (
+    let name := match path.name (string.view file) with
+      | "answers.new"      -> "answers.new"
+      | "answers.new.${_}" -> "a draft"
+      | other              -> other;
+    let words := match fs.read_to_string file with
+      | ok all -> "${text.trim (string.view all)}"
+      | err _  -> "?";
+    "${so_far}${name} ${permissions file} ${words}, "
+  )
+
+let permissions : ref string -> u32 / fs.read :=
+  | file -> match fs.metadata file with
+    | ok seen -> seen.permissions
+    | err _   -> 0
+
+// Nobody has changed the files in this folder since the start of 2026.
+let make_old : ref string -> () / alloc, async, diverge, fail oom, fs.read, process :=
+  | folder -> match fs.glob "*" folder with
+    | err _    -> ()
+    | ok paths -> (
+      let touch :=
+        program "/usr/bin/touch"
+          |> with_argument "-t"
+          |> with_argument "202601010000";
+      let _ := process.output (list.fold with_path touch paths);
+      ()
+    )
+
+let with_path : command -> string -> command / alloc, fail oom :=
+  | touch path -> with_argument path touch

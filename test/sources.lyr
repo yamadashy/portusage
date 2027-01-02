@@ -30,16 +30,17 @@ let main :=
     with it "reads two variables in one file"
       expect (files_with " variable \"") "run "
       expect (quoted " variable \"" "run") "NO_COLOR HOME "
-    with it "writes in one file, which main alone may call"
-      expect (files_with "fs.write")  "memory portusage "
-      expect (files_with "fs.rename") "memory "
+    with it "writes in two files, which main alone may call"
+      expect (files_with "fs.write")      "draft memory portusage "
+      expect (files_with "fs.write_text") "draft "
+      expect (files_with "fs.rename")     "draft "
       expect (after_first "fs.write" "portusage") "once"
     with it "has the sequences for a terminal in one file"
       expect (files_with "\\u{1b}") "paint "
     with it "subtracts in the layout in one file, but for the counters of its loops"
       expect (subtracting "minus detail flow groups label paint") "minus "
 
-// The names of the files in src that have a word outside of their comments.
+// The names of the files of the program that have a word outside of their comments.
 let files_with : str -> string / alloc, diverge, fail oom, fs.read :=
   | word -> match fs.glob "*.lyr" "src" with
     | err _    -> "no folder src"
@@ -56,7 +57,7 @@ let with_file :
   | word so_far path -> (
     let name := path.stem (string.view path);
     let code := code_of name;
-    match text.has word (string.view code) with
+    match text.has word (string.view code) ∧ ¬(text.starts "reject" name) with
       | true  -> "${so_far}${name} "
       | false -> so_far
   )

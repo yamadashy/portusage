@@ -1,0 +1,22 @@
+// Must be refused: a new text that is put in place without a look at whether it has been
+// written. Do not change its types to make it build.
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  option.(none, some),
+  text.(str),
+)
+let env.std.fs
+let env.(draft)
+
+let replaced : str -> ref string -> () / alloc, clock, fail oom, fs.read, fs.write :=
+  | folder text -> match draft.begin folder "answers" with
+    | none -> ()
+    | some empty -> (
+      let _ := fs.write_text "${folder}/answers.new" text;
+      draft.publish empty
+    )
+
+let main :=
+  | () -> replaced "/private/tmp/portusage-test" "text"

@@ -1,0 +1,23 @@
+// Must be refused: a draft that is put in place a second time, as if the first one had
+// failed. Do not change its types to make it build.
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  option.(none, some),
+  text.(str),
+)
+let env.(draft)
+
+let replaced : str -> ref string -> () / alloc, clock, fail oom, fs.read, fs.write :=
+  | folder text -> match draft.begin folder "answers" with
+    | none -> ()
+    | some empty -> match draft.fill text empty with
+      | none -> ()
+      | some full -> (
+        draft.publish full;
+        draft.publish full
+      )
+
+let main :=
+  | () -> replaced "/private/tmp/portusage-test" "text"
