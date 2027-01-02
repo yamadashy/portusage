@@ -1,0 +1,154 @@
+// The squares of a QR code for a short text. There is one kind: 25 squares wide, which
+// holds 32 bytes, with the least repair, L, and mask 7. The numbers are those of ISO/IEC
+// 18004. Nothing here has an effect, not even on the memory.
+let env.core.(
+  arith.(div, mod),
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
+  num.(u32, u128),
+  option.(none, option, some),
+  proof.(refine),
+  text.(bytes, str),
+  universe.(type),
+)
+
+// A text that fits, and the ten bytes that repair it.
+let {pub} code : type := (
+  words  : str,
+  repair : u128,
+)
+
+// Where a square is, from the left or from the top.
+let place := refine u32 (| n -> n < 25)
+
+let {pub} of_text : str -> option code :=
+  | words when str.len words < 33 -> (
+    let repair := repaired (str.bytes words) 0 0;
+    some (code (words := words, repair := repair))
+  )
+  | _                             -> none
+
+// What is the same in every code: # is dark, . is light, and - has a bit of the text.
+let form : str := """
+  #######..--------.#######
+  #.....#.#--------.#.....#
+  #.###.#.#--------.#.###.#
+  #.###.#..--------.#.###.#
+  #.###.#.#--------.#.###.#
+  #.....#.#--------.#.....#
+  #######.#.#.#.#.#.#######
+  ........#--------........
+  ##.#..##.--------.###.##.
+  ------.------------------
+  ------#------------------
+  ------.------------------
+  ------#------------------
+  ------.------------------
+  ------#------------------
+  ------.------------------
+  ------#---------#####----
+  ........#-------#...#----
+  #######.#-------#.#.#----
+  #.....#..-------#...#----
+  #.###.#..-------#####----
+  #.###.#.#----------------
+  #.###.#..----------------
+  #.....#.#----------------
+  #######.#----------------
+  """
+
+let byte : bytes -> u32 -> u32 :=
+  | data at when at < slice.len data -> u32 data[at]
+  | _ _ -> 0
+
+// The same with the four light squares on each side that readers ask for, so x and y go
+// up to 32.
+let {pub} is_dark : code -> u32 -> u32 -> bool :=
+  | c x y when x - 4 < 25 ∧ y - 4 < 25 -> within c (x - 4) (y - 4)
+  | _ _ _ -> false
+
+let within : code -> place -> place -> bool :=
+  | c x y -> match mark (y * 26 + x) with
+    | 35 -> true
+    | 46 -> false
+    | _  -> decide_bool (bit c (bits_before (y * 26 + x) 0 0) = masked x y)
+
+// What stands in the form, whose lines end with a line break each.
+let mark : u32 -> u32 :=
+  | at -> byte (str.bytes form) at
+
+// 1 for a square that the mask leaves as it is, and 0 for one that it turns.
+let masked : u32 -> u32 -> u32 :=
+  | x y -> (x + y + mod (x * y) 3) & 1
+
+// How many bits come before a square. They go up and down through the code in columns of
+// two squares, from the right to the left.
+let bits_before : u32 -> u32 -> u32 -> u32 :=
+  | square step so_far when step < 600 -> match spot step with
+    | at when at = square -> so_far
+    | at -> match mark at with
+      | 45 -> bits_before square (step + 1) (so_far + 1)
+      | _  -> bits_before square (step + 1) so_far
+  | _ _ so_far -> so_far
+
+// The square of a step. The column 6 has no bits, so those to the left of it move by one.
+let spot : u32 -> u32 :=
+  | step -> (
+    let pair := div step 50;
+    let down := div (step - pair * 50) 2;
+    let y    := match pair & 1 with
+      | 0 -> 24 - down
+      | _ -> down;
+    match 24 - pair * 2 - (step & 1) with
+      | x when 6 < x -> y * 26 + x
+      | x            -> y * 26 + x - 1
+  )
+
+// The last 7 bits stand for nothing.
+let bit : code -> u32 -> u32 :=
+  | c at -> (word c (at >> 3) >> (7 - (at & 7))) & 1
+
+let word : code -> u32 -> u32 :=
+  | c at when at < 34 -> told (str.bytes c.words) at
+  | c at when at < 44 -> u32 ((c.repair >> ((43 - at) * 8)) & 255)
+  | _ _               -> 0
+
+// One of the 34 bytes of the text: 4 for bytes and their number come first. 4 takes only
+// half a byte, so all others lie across two. Behind the text 236 and 17 take turns.
+let told : bytes -> u32 -> u32 :=
+  | data at when at < slice.len data + 2 -> (
+    ((raw data at & 15) << 4) | (raw data (at + 1) >> 4)
+  )
+  | data at when (at + slice.len data) & 1 = 0 -> 236
+  | _ _ -> 17
+
+let raw : bytes -> u32 -> u32 :=
+  | _ 0    -> 4
+  | data 1 -> slice.len data
+  | data n -> byte data (n - 2)
+
+// The rest of a division by a polynomial, whose ten numbers stand in one.
+let divisor : u128 := 0xd8c29f6fc75e5f719dc1
+
+let repaired : bytes -> u32 -> u128 -> u128 :=
+  | data at rest when at < 34 -> (
+    let first := u32 ((rest >> 72) & 255) ^ told data at;
+    repaired data (at + 1) (((rest & 0xffffffffffffffffff) << 8) ^ times first 8 0)
+  )
+  | _ _ rest -> rest
+
+// The divisor times a byte, where a sum is an exclusive or. left counts its bits, and the
+// next one is always that of 128.
+let times : u32 -> u32 -> u128 -> u128 :=
+  | _ 0 so_far    -> so_far
+  | n left so_far -> (
+    let twice := doubled so_far;
+    match n & 128 with
+      | 0 -> times (n << 1) (left - 1) twice
+      | _ -> times (n << 1) (left - 1) (twice ^ divisor)
+  )
+
+// Each of the ten numbers twice. One that gets too large for a byte is taken modulo 285.
+let doubled : u128 -> u128 :=
+  | n ->
+    ((n & 0x7f7f7f7f7f7f7f7f7f7f) << 1) ^ (((n >> 7) & 0x01010101010101010101) * 29)
