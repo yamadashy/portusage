@@ -7,6 +7,7 @@ let env.core.(
   text.(str),
 )
 let env.std.text
+let env.octets
 
 // The address of IPv4 of the first network card that is connected, or "".
 let {pub} address_in : str -> str :=
@@ -23,9 +24,9 @@ let {pub} tail_in : str -> str :=
 // takes one or more. It shows that the loop ends.
 let behind : str -> str -> u32 -> str -> str -> str :=
   | _ _ 0 _ _ -> ""
-  | card sign left near said -> match text.cut "\n" said with
+  | card sign left near said -> match octets.cut "\n" said with
     | none -> ""
-    | some (line, rest) -> match (text.starts sign line, text.cut " " near) with
+    | some (line, rest) -> match (text.starts sign line, octets.cut " " near) with
       | (true, some (address, _)) -> address
       | _ -> behind card sign (left - 1) (after card near line) rest
 

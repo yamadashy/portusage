@@ -93,7 +93,10 @@ let texts :=
       expect (html_as_text (bytes "&amp;lt; &nope; R&D")) "&lt; &nope; R&D"
       expect (
         html_as_text (bytes "&copy; A &ndash; Z &rarr; &amp 38;")
-      ) "© A – Z → &amp 38;";
+      ) "© A – Z → &amp 38;"
+      expect (
+        html_as_text (bytes "&#X41;&#x1f600; &#x110000;&#x4G; &#4x; &AMP;&;")
+      ) "A😀 &#x110000;&#x4G; &#4x; &AMP;&;";
     with it "takes out what a terminal would obey"
       expect (html_as_text (bytes "a\x1b[31mred\x1b[0m \x1b]0;owned\x07b"))     "ared b"
       expect (html_as_text (bytes "b&#27;[2J\xc2\x9b1mc\x00\x08\xe2\x80\xaed")) "bcd";

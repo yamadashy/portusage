@@ -37,34 +37,75 @@ let small : u8 -> u8 :=
 
 // Whether a word is one of those between the gaps of a text.
 let {pub} among : str -> str -> str -> bool :=
-  | gap words word -> text.split gap (is_either word) false words
+  | gap words word -> is_one (str.len words) true gap words word
 
-let is_either : str -> bool -> str -> bool :=
-  | word found other -> found ∨ text.equal word other
+// The same for words in small letters, where the case of the word does not matter.
+let {pub} among_small : str -> str -> str -> bool :=
+  | gap words word -> is_one (str.len words) false gap words word
 
-// What stands before the first place of a word, or the whole text without one.
-let {pub} before : str -> str -> str :=
-  | word whole -> match text.cut word whole with
-    | some (front, _) -> front
-    | none            -> whole
+// left counts bytes, of which each step takes one or more. It shows that the loop ends.
+let is_one : u32 -> bool -> str -> str -> str -> bool :=
+  | left exact gap words word -> match cut gap words with
+    | some (one, rest) when 0 < left ->
+      is_alike exact one word ∨ is_one (left - 1) exact gap rest word
+    | _                              -> is_alike exact words word
 
-// What stands before the last place of a word and behind it, or none without one. That
+let is_alike : bool -> str -> str -> bool :=
+  | true one word  -> text.equal one word
+  | false one word ->
+    decide_bool (str.len one = str.len word) ∧ here one 0 (str.bytes word)
+
+// What stands before the first place of a word and behind it, or none without one. That
 // of the library is made for long texts, and takes much more code.
+let {pub} cut : str -> str -> option (str, str) :=
+  | word whole -> around word whole (first (str.bytes word) 0 (str.bytes whole))
+
+let {pub} has : str -> str -> bool :=
+  | word whole -> match first (str.bytes word) 0 (str.bytes whole) with
+    | some _ -> true
+    | none   -> false
+
+// The same as cut for the last place, in small letters and for either case.
 let {pub} cut_last : str -> str -> option (str, str) :=
-  | word whole -> match last word (str.len whole) (str.bytes whole) with
-    | none    -> none
-    | some at -> (
-      let from := at + str.len word;
-      match (str.slice 0 at whole, str.slice from (str.len whole) whole) with
-        | (ok front, ok rest) -> some (front, rest)
-        | _                   -> none
-    )
+  | word whole -> around word whole (last word (str.len whole) (str.bytes whole))
+
+let around : str -> str -> option u32 -> option (str, str) :=
+  | _ _ none -> none
+  | word whole (some at) -> (
+    let from := at + str.len word;
+    match (str.slice 0 at whole, str.slice from (str.len whole) whole) with
+      | (ok front, ok rest) -> some (front, rest)
+      | _                   -> none
+  )
+
+// The first offset from at on where these very bytes stand.
+let first : bytes -> u32 -> bytes -> option u32 :=
+  | word at data when at < slice.len data ∧ 0 < slice.len word -> (
+    match decide_bool (data[at] = word[0]) ∧ stands 1 word (at + 1) data with
+      | true  -> some at
+      | false -> first word (at + 1) data
+  )
+  | _ _ _ -> none
+
+let stands : u32 -> bytes -> u32 -> bytes -> bool :=
+  | i word at data when i < slice.len word -> (
+    match at < slice.len data ∧ decide_bool (data[at] = word[i]) with
+      | true  -> stands (i + 1) word (at + 1) data
+      | false -> false
+  )
+  | _ _ _ _ -> true
 
 // A text without a word at its end.
 let {pub} without : str -> str -> str :=
   | word whole -> match text.drop_end word whole with
     | some front -> front
     | none       -> whole
+
+// What stands before the first place of a word, or the whole text without one.
+let {pub} before : str -> str -> str :=
+  | word whole -> match cut word whole with
+    | some (front, _) -> front
+    | none            -> whole
 
 // What stands before the last place of a word, or the whole text without one.
 let {pub} before_last : str -> str -> str :=
@@ -83,3 +124,42 @@ let last : str -> u32 -> bytes -> option u32 :=
 let {pub} part : u32 -> u32 -> bytes -> bytes :=
   | from stop data when from ≤ stop ∧ stop ≤ slice.len data -> data[from..stop]
   | _ _ _ -> bytes ""
+
+// Whether all bytes from an offset on are letters, digits or marks of ASCII, and none is
+// a blank.
+let {pub} visible : u32 -> bytes -> bool :=
+  | at data when at < slice.len data -> (
+    match 32 < data[at] ∧ data[at] < 127 with
+      | true  -> visible (at + 1) data
+      | false -> false
+  )
+  | _ _ -> true
+
+// The number that a text of digits stands for. One with ten digits or more counts as none.
+let {pub} number_in : str -> option u32 :=
+  | digits -> counted 10 digits
+
+// The same for hexadecimal digits, of which eight would not fit.
+let {pub} hexadecimal_in : str -> option u32 :=
+  | digits -> counted 16 digits
+
+let counted : u32 -> str -> option u32 :=
+  | 16 digits when 7 < str.len digits -> none
+  | base digits when 0 < str.len digits ∧ str.len digits < 10 ->
+    digits_from 0 base 0 (str.bytes digits)
+  | _ _ -> none
+
+let digits_from : u32 -> u32 -> u32 -> bytes -> option u32 :=
+  | so_far base at data when at < slice.len data -> (
+    match digit data[at] with
+      | n when n < base -> digits_from (so_far * base + n) base (at + 1) data
+      | _               -> none
+  )
+  | so_far _ _ _ -> some so_far
+
+// 99 for a byte that is none.
+let digit : u8 -> u32 :=
+  | c when 47 < c ∧ c < 58  -> u32 c - 48
+  | c when 64 < c ∧ c < 71  -> u32 c - 55
+  | c when 96 < c ∧ c < 103 -> u32 c - 87
+  | _                       -> 99

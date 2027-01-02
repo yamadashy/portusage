@@ -63,20 +63,27 @@ let {pub} text_in : str -> string / alloc, fail oom, fs.read :=
 // its line break, since half an outcome or half a title would look like another one. The
 // start stays as ps prints it, with two blanks before a day below 10.
 let {pub} read : str -> list entry / alloc, fail oom, state :=
-  | source -> match octets.cut_last "\n" source with
-    | none            -> nil
-    | some (whole, _) -> text.lines with_line nil whole
+  | source -> with_lines (str.len source) nil source
+
+// left counts bytes, of which each line takes one or more. It shows that the loop ends.
+let with_lines : u32 -> list entry -> str -> list entry / alloc, fail oom, state :=
+  | 0 found _ -> found
+  | left found source -> match octets.cut "\n" source with
+    | none              -> found
+    | some (line, rest) -> with_lines (left - 1) (with_line found line) rest
 
 let with_line : list entry -> str -> list entry / alloc, fail oom, state :=
   | found line -> (
     let (port, rest) := field line;
     let (pid, rest) := field rest;
     let (started, rest) := field rest;
-    let (outcome, rest) := text.cut "\t" rest |> option.or_value ("", "");
+    let (outcome, rest) := match octets.cut "\t" rest with
+      | some found -> found
+      | none       -> ("", "");
     let (title, _) := field rest;
-    match (port_in port, u32.parse pid, outcome) with
+    match (port_in port, octets.number_in pid, outcome) with
       | (_, _, "") -> found
-      | (some port, ok pid, _) -> (
+      | (some port, some pid, _) -> (
         let new := entry (
           port    := port,
           pid     := pid,
@@ -86,11 +93,11 @@ let with_line : list entry -> str -> list entry / alloc, fail oom, state :=
         );
         cons (new, found)
       )
-      | _                      -> found
+      | _                        -> found
   )
 
 let field : str -> (str, str) :=
-  | line -> match text.cut "\t" line with
+  | line -> match octets.cut "\t" line with
     | some found -> found
     | none       -> (line, "")
 
