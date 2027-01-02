@@ -152,46 +152,41 @@ let {pub} script : str -> ref line -> ran / alloc, fail oom, existing, state :=
   )
 
 let script_or : str -> str -> ran / alloc, fail oom, existing, state :=
-  | folder arguments -> match script_in (str.len arguments) folder arguments with
-    | none -> nothing ()
-    | some (found, left) -> (
-      let called := name_in (last left arguments);
-      ran (file := found, called := "${called}")
-    )
-
-// The bytes at the end of a line, so many of them.
-let last : u32 -> str -> str :=
-  | left line when left ≤ str.len line -> behind (str.len line - left) line
-  | _ _ -> ""
-
-// The path, and how many bytes of the line stand behind it, with the blank there.
-let script_in :
-  u32 -> str -> str -> option (string, u32) / alloc, fail oom, existing, state :=
-  | 0 _ _ -> none
-  | left folder arguments -> (
-    let (first, rest) := word arguments;
-    match kind_of first with
-      | ends    -> none
-      | flag    -> script_in (left - 1) folder rest
-      | pair    -> script_in (left - 1) folder (behind_word rest)
-      | module  -> (
-        let (name, _) := word rest;
-        let later := behind (str.len name) (text.trim_start rest);
-        match is_module name with
-          | true  -> some ("${name}", str.len later)
-          | false -> none
-      )
-      | operand -> (
-        let line := text.trim_start arguments;
-        match file_at_start folder line with
-          | some (found, stop) -> some (found, str.len (behind stop line))
-          | none               -> script_in (left - 1) folder rest
-      )
+  | folder arguments -> (
+    let line := "${arguments} ";
+    match script_in folder (string.view line) with
+      | none                -> nothing ()
+      | some (found, later) -> ran (file := found, called := "${name_in later}")
   )
 
-let behind_word : str -> str :=
-  | line -> match word line with
-    | (_, rest) -> rest
+// The path, and what stands behind it. Each word has a blank behind it, the last one too.
+let script_in : str -> str -> option (string, str) / alloc, fail oom, existing, state :=
+  | folder " ${line}" -> script_in folder line
+  | folder arguments  -> match arguments with
+    | "${first} ${rest}" -> match kind_of first with
+      | ends    -> none
+      | flag    -> script_in folder rest
+      | pair    -> behind_value folder rest
+      | module  -> module_in (text.trim_start rest)
+      | operand -> match file_at_start folder arguments with
+        | some (found, stop) -> some (found, behind stop arguments)
+        | none               -> script_in folder rest
+    | _                  -> none
+
+// The same behind the value of a flag.
+let behind_value :
+  str -> str -> option (string, str) / alloc, fail oom, existing, state :=
+  | folder " ${line}"      -> behind_value folder line
+  | folder "${_} ${later}" -> script_in folder later
+  | _ _ -> none
+
+let module_in : str -> option (string, str) / alloc, fail oom :=
+  | line -> (
+    let name := first_word line;
+    match is_module name with
+      | true  -> some ("${name}", behind (str.len name) line)
+      | false -> none
+  )
 
 let argument := (
   | ends
