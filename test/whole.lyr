@@ -824,7 +824,9 @@ let top_of_a_page :
     check
       top "names the agent that started a server"
       "${started_by 70 top}, ${started_by 71 top}" "by Claude, by Codex";
-    check top "gives a phone an address of this Mac" (phone_is_here top) "yes"
+    check top "gives other devices an address of this Mac" (
+      others_are_here top
+    ) "yes yes"
   )
 
 // Six at a time, each with every sixth port.
@@ -921,26 +923,36 @@ let started_by : u32 -> ref string -> string / alloc, diverge, fail oom, fs.read
         | none            -> "${rest}"
   )
 
-// Whether the address for a phone is one that ifconfig has. A Mac without a network has
-// none.
-let phone_is_here :
+// Whether the addresses for other devices are those that ifconfig has. A Mac without a
+// network has none for a phone, and one without Tailscale has a narrower column of names.
+let others_are_here :
   ref string -> string / alloc, async, diverge, fail oom, fs.read, process :=
   | top -> (
-    let page := read_all "${top}/told/3";
-    let all  := told (program "/sbin/ifconfig");
-    match text.drop_start "http://" (
-      string.view (in_line "Phone" 8 (string.view page))
-    ) with
-      | none -> match text.has " broadcast " (string.view all) with
-        | true  -> "no address"
-        | false -> "yes"
-      | some place -> match text.cut ":" place with
-        | none -> "no port"
-        | some (address, _) -> (
-          let its_own := "\tinet ${address} ";
-          yes (text.has (string.view its_own) (string.view all))
-        )
+    let told_page := read_all "${top}/told/3";
+    let told_all  := told (program "/sbin/ifconfig");
+    let page      := string.view told_page;
+    let all       := string.view told_all;
+    let wide      := match text.has tailscale all with
+      | true  -> 12
+      | false -> 8;
+    let phone := is_here " broadcast " (in_line "Phone" wide page) all;
+    "${phone} ${is_here tailscale (in_line "Tailscale" 12 page) all}"
   )
+
+let tailscale : str := "\tinet6 fd7a:115c:a1e0:"
+
+// Whether ifconfig has the address in a line. Without one it has no card with this word.
+let is_here : str -> string -> str -> string / alloc, diverge, fail oom :=
+  | sign line all -> match text.drop_start "http://" (string.view line) with
+    | none -> match text.has sign all with
+      | true  -> "no address"
+      | false -> "yes"
+    | some place -> match text.cut ":" place with
+      | none -> "no port"
+      | some (address, _) -> (
+        let its_own := "\tinet ${address} ";
+        yes (text.has (string.view its_own) all)
+      )
 
 // The fact of a name, which takes so many columns, or - without one.
 let in_line : str -> u32 -> str -> string / alloc, diverge, fail oom :=
@@ -1002,9 +1014,9 @@ let no_phone :
     let page := told (alone (start |> with_argument (port_of base 3)));
     let has  :=
       | words -> yes (text.has words (string.view page));
-    check top "says nothing about a phone without ifconfig" (
-      "${has "  Mac "} ${has "Phone"}"
-    ) "yes no"
+    check top "says nothing about other devices without ifconfig" (
+      "${has "  Mac "} ${has "Phone"} ${has "Tailscale"}"
+    ) "yes no no"
   )
 
 let without :

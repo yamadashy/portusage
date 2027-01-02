@@ -52,7 +52,7 @@ portusage 3000     # all that is known about one port
 portusage --help
 ```
 
-In a terminal, the page of one port has a QR code that opens it on a phone in the same network, if other devices can reach the server.
+In a terminal, the page of one port has a QR code that opens it on a phone in the same network, if other devices can reach the server. If Tailscale is connected, the page also has the address there, even for a server that only `tailscale serve` publishes, and the code is for that one.
 
 Set `NO_COLOR` to turn off colors, and with them the code.
 

@@ -6,7 +6,7 @@ let env.core.(
   mem.(alloc, ref),
   num.(u32),
   option.(none, option, some),
-  text.(str),
+  text.(str, string),
 )
 let env.std.(list, list.(cons, list, nil), num.u32, option, text)
 let env.(
@@ -14,11 +14,14 @@ let env.(
   command.(agent, by, process),
   label,
   label.(bare, copied, joined, nothing, number, own, safe, safe_str, view),
-  paint,
+  lan,
+  lsof.(tcp_port),
+  groups, paint,
   paint.(faint, line, plain, style, yellow),
   ports,
   ports.(port),
-  qr,
+  qr, reach,
+  reach.(heard),
   wire.(loopback),
   words,
 )
@@ -30,25 +33,28 @@ let env.(
 // A function that takes a whole port takes each of its fields, so most of them here get
 // the few that they need.
 //
-// scans says that there is a terminal for a code, and lan is the address of this Mac in
-// its network, or "".
+// columns is the width of the terminal, or 0 if there is none.
 let {pub} shown :
-  bool -> bool -> u32 -> ref safe -> ref (list port) -> ref (list process) ->
-    ref port -> ref ask.answer -> line / alloc, fail oom, state :=
-  | colors scans columns lan all processes p seen ->
+  bool -> u32 -> ref heard -> ref (list port) -> ref (list process) -> ref port ->
+    ref ask.answer -> line / alloc, fail oom, state :=
+  | colors columns far all processes p seen ->
     paint.blank ()
-      |> with_front colors scans columns lan p seen
+      |> with_front colors columns far p seen
       |> paint.heading colors (own "Process")
       |> with_facts all processes p seen
 
 let with_front :
-  bool -> bool -> u32 -> ref safe -> ref port -> ref ask.answer -> line ->
+  bool -> u32 -> ref heard -> ref port -> ref ask.answer -> line ->
     line / alloc, fail oom, state :=
-  | colors scans columns lan p seen so_far -> (
-    let title := label.fit columns (title_of seen (ref p.name));
+  | colors columns far p seen so_far -> (
+    let title := label.fit (
+      match columns with
+        | 0 -> groups.widest
+        | _ -> u32.least groups.widest columns
+    ) (title_of seen (ref p.name));
     so_far
       |> paint.heading colors (view title)
-      |> with_places colors scans lan p.network p.number p.places p.way seen.scheme
+      |> with_places colors columns far p.network p.number p.places p.way seen.scheme
       |> with_project colors p.project p.branch p.age p.agent
       |> with_users colors p.users
   )
@@ -63,72 +69,80 @@ let has : ref safe -> bool :=
 
 // From here on: where the port can be reached.
 
-// A server that listens at every address, a *, is found by a phone at that of this Mac, and
-// any other one where it listens. One that does not listen at localhost is never asked,
-// and counts as a page.
+// A server that listens at every address, a *, is found by others at those of this Mac, and
+// any other one where it listens. One that does not listen at localhost is never asked, and
+// counts as a page. Tailscale makes the column of the names wider, and gets the code.
 let with_places :
-  bool -> bool -> ref safe -> bool -> u32 -> ref safe -> option loopback -> ref safe ->
-    line -> line / alloc, fail oom, state :=
-  | colors scans lan network port places way known so_far -> (
-    let (host, scheme) := match way with
-      | some _ -> (own "localhost", view known)
-      | none   -> (own "", own "http");
-    let here := place_at host port places;
-    let mac  := so_far |> with_place colors false (own "Mac") scheme (ref here);
-    match network with
-      | false -> mac |> with_url false false (own "Phone") (own "only this Mac")
-      | true  -> (
-        let host := match text.starts "*" (bare (view places)) with
-          | true  -> view lan
-          | false -> own "";
-        let there := place_at host port places;
-        mac |> with_place colors scans (own "Phone") scheme (ref there)
+  bool -> u32 -> ref heard -> bool -> tcp_port -> ref safe -> option loopback ->
+    ref safe -> line -> line / alloc, fail oom, state :=
+  | colors columns far network port places way how so_far -> (
+    let scheme := match way with
+      | some _ -> view how
+      | none   -> own "http";
+    let (tail, public) := reach.page_of (
+      bare (label.first_host places)
+    ) scheme port far;
+    let wide := match bare (view tail) with
+      | "" -> 10
+      | _  -> 14;
+    so_far
+      |> with_near colors columns far network wide scheme port places way
+      |> with_url colors columns wide (own "Tailscale") (view tail) (
+        match public with
+          | true  -> own "public"
+          | false -> own ""
       )
   )
 
-// A host with a port. Without a host it is the first place where the port listens, since
-// those that other devices can reach come first.
-let place_at : safe_str -> u32 -> ref safe -> safe / alloc, fail oom, state :=
-  | host port places -> match bare host with
-    | "" -> label.clean (first_of (bare (view places)))
-    | _  -> (
-      let digits := number port;
-      joined host (own ":") (view digits)
-    )
-
-let first_of : str -> str :=
-  | places -> match text.cut ", " places with
-    | some (first, _) -> first
-    | none            -> places
-
-// A line for an address, and its code if there is room for one. A * is none that anybody
-// could open, so the address of this Mac is not known then.
-let with_place :
-  bool -> bool -> safe_str -> safe_str -> ref safe -> line -> line / alloc, fail oom :=
-  | _ _ _ _ place so_far when text.starts "*" (bare (view place)) -> so_far
-  | _ _ name scheme place so_far when str.len (bare scheme) = 0   ->
-    so_far |> with_url false false name (view place)
-  | colors scans name scheme place so_far -> (
-    let url := joined scheme (own "://") (view place);
-    so_far |> with_url colors scans name (view url)
+// The lines for this Mac and for a phone in the same network.
+let with_near :
+  bool -> u32 -> ref heard -> bool -> u32 -> safe_str -> tcp_port -> ref safe ->
+    option loopback -> line -> line / alloc, fail oom :=
+  | colors columns far network wide scheme port places way so_far -> (
+    let first := label.first_host places;
+    let here  := match way with
+      | some _ -> own "localhost"
+      | none   -> first;
+    let near := match bare first with
+      | "*" -> label.plain_only (lan.address_in (string.view far.cards))
+      | _   -> first;
+    let mac    := label.address scheme here port;
+    let so_far := so_far |> with_url colors 0 wide (own "Mac") (view mac) (own "");
+    let phone  := label.address scheme near port;
+    let (words, room) := match (network, wide) with
+      | (true, 10)  -> (view phone, columns)
+      | (true, _)   -> (view phone, 0)
+      | (false, 10) -> (own "only this Mac", 0)
+      | _           -> (own "", 0);
+    so_far |> with_url colors room wide (own "Phone") words (own "")
   )
 
-let with_url : bool -> bool -> safe_str -> safe_str -> line -> line / alloc, fail oom :=
-  | colors scans name url so_far ->
+// A line for an address that is known. Only one with a scheme is a link.
+let with_url :
+  bool -> u32 -> u32 -> safe_str -> safe_str -> safe_str -> line ->
+    line / alloc, fail oom :=
+  | _ _ _ _ url _ so_far when str.len (bare url) = 0 -> so_far
+  | colors room wide name url mark so_far -> (
+    let opens := colors ∧ text.has "://" (bare url);
+    let room  := match opens with
+      | true  -> room
+      | false -> 0;
     so_far
       |> paint.word false plain 2 name
-      |> paint.address colors 10 url
+      |> paint.address opens wide url
+      |> apart colors yellow mark
       |> paint.ended
-      |> with_code scans url
+      |> with_code room url
+  )
 
-let with_code : bool -> safe_str -> line -> line / alloc, fail oom :=
-  | false _ so_far  -> so_far
-  | true url so_far -> match qr.of_text (bare url) with
-    | none   -> so_far
-    | some c ->
+// The code of a link, if there is room for it.
+let with_code : u32 -> safe_str -> line -> line / alloc, fail oom :=
+  | room url so_far -> match qr.of_text (bare url) with
+    | some c when qr.wide c + 1 < room ->
       so_far
         |> paint.ended
         |> paint.squares c
+    | _                                -> so_far
 
 // From here on: the project and who is connected.
 

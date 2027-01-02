@@ -339,14 +339,6 @@ let loops : str -> bool :=
   | "[::1]" -> true
   | host    -> text.starts "127." host
 
-// Whether a port listens at every address of this Mac.
-let {pub} is_everywhere : tcp_port -> ref (list socket) -> bool :=
-  | number sockets -> list.any (is_any number) sockets
-
-let is_any : tcp_port -> ref socket -> bool :=
-  | number s when s.port = number -> text.equal (string.view s.host) "*"
-  | _ _ -> false
-
 let beyond : ref socket -> bool :=
   | s -> ¬(loops (string.view s.host))
 

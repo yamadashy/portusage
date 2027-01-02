@@ -1,0 +1,530 @@
+// Tests what the view of one port looks like, to the column: the addresses, with a code in a
+// terminal, and all that is known about the port.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.(fs, list, list.(cons, list, nil), testing.(expect, it, suite), text)
+let env.(
+  ask, argv, command,
+  argv.(existing),
+  detail,
+  label.(copied, nothing, own),
+  lsof, paint, ports,
+  reach.(heard),
+  wire,
+)
+
+// A web server with a worker, which has two ports and two connections, and another server
+// of the same second.
+let open_files : str := """
+  p501
+  cnode
+  fcwd
+  n/absent/shop
+  f20
+  tIPv4
+  n127.0.0.1:3000
+  TST=LISTEN
+  f21
+  tIPv6
+  n[::1]:3000
+  TST=LISTEN
+  f22
+  tIPv4
+  n*:3001
+  TST=LISTEN
+  p502
+  cnode
+  fcwd
+  n/absent/shop
+  f20
+  tIPv4
+  n127.0.0.1:3000
+  TST=LISTEN
+  f23
+  tIPv4
+  n127.0.0.1:3000->127.0.0.1:50001
+  TST=ESTABLISHED
+  f24
+  tIPv4
+  n192.0.2.1:3000->192.0.2.7:50002
+  TST=ESTABLISHED
+  p503
+  cnode
+  fcwd
+  n/absent/shop
+  f20
+  tIPv6
+  n*:3002
+  TST=LISTEN
+  p504
+  ccurl
+  fcwd
+  n/
+  f5
+  tIPv4
+  n127.0.0.1:50001->127.0.0.1:3000
+  TST=ESTABLISHED
+  f6
+  tIPv4
+  n127.0.0.1:3001->192.0.2.9:443
+  TST=ESTABLISHED
+  p505
+  cnode
+  fcwd
+  n/absent/shop
+  f20
+  tIPv4
+  n127.0.0.1:3003
+  TST=LISTEN
+  f21
+  tIPv4
+  n192.0.2.7:3003
+  TST=LISTEN
+  f22
+  tIPv4
+  n192.0.2.7:3004
+  TST=LISTEN
+
+  """
+
+let running : str := """
+  500   1 02:00 Thu Dec 31 21:00:00 2026     -zsh
+  501 500 01:40 Thu Dec 31 21:00:20 2026     node /absent/web.js
+  502 501 01:39 Thu Dec 31 21:00:21 2026     node /absent/worker.js
+  503 500 01:40 Thu Dec 31 21:00:20 2026     node /absent/api.js
+  504   1 00:03 Thu Dec 31 21:01:57 2026     curl localhost:3000
+  505   1 02:00 Thu Dec 31 21:00:00 2026     node /absent/other.js
+
+  """
+
+let all_of_3000 : str := """
+
+  Garden plan
+  ───────────
+    Mac     http://localhost:3000
+    Phone   only this Mac
+
+  Connected now
+  ─────────────
+    other device, curl
+
+  Process
+  ───────
+    program      node
+    pid          502, 501
+    started      Thu Dec 31 21:00:20 2026
+    age          1m
+    started by   zsh
+    also has     3001
+    started with 3002
+    listens at   127.0.0.1:3000, [::1]:3000
+
+  """
+
+let all_of_3001 : str := """
+
+  node
+  ────
+    Mac     localhost:3001
+    Phone   192.0.2.7:3001
+
+  Process
+  ───────
+    page         not web
+    pid          501
+    started      Thu Dec 31 21:00:20 2026
+    age          1m
+    started by   zsh
+    also has     3000
+    started with 3002
+    listens at   *:3001
+
+  """
+
+// Without the address of this Mac there is none for a phone.
+let all_of_3002 : str := """
+
+  node
+  ────
+    Mac     http://localhost:3002
+
+  Process
+  ───────
+    page         no page (404)
+    pid          503
+    started      Thu Dec 31 21:00:20 2026
+    age          1m
+    started by   zsh
+    started with 3000, 3001
+    listens at   *:3002
+
+  """
+
+// Each address of its own goes before that of this Mac.
+let all_of_3003 : str := """
+
+  node
+  ────
+    Mac     https://localhost:3003
+    Phone   https://192.0.2.7:3003
+
+  Process
+  ───────
+    page         no page (asks for https)
+    pid          505
+    started      Thu Dec 31 21:00:00 2026
+    age          2m
+    also has     3004
+    listens at   192.0.2.7:3003, 127.0.0.1:3003
+
+  """
+
+let all_of_3004 : str := """
+
+  node
+  ────
+    Mac     http://192.0.2.7:3004
+    Phone   http://192.0.2.7:3004
+
+  Process
+  ───────
+    page         not asked
+    pid          505
+    started      Thu Dec 31 21:00:00 2026
+    age          2m
+    also has     3003
+    listens at   192.0.2.7:3004
+
+  """
+
+// A page of a project that an agent has started, in a terminal and in a pipe.
+let cart_in_colors : str := """
+
+  ^[1mCart - Shop^[0m
+  ^[2m───────────^[0m
+    Mac     ^]8;;http://localhost:3001/^\\^[4;34mhttp://localhost:3001^[0m^]8;;^\\
+    Phone   ^]8;;http://192.0.2.7:3001/^\\^[4;34mhttp://192.0.2.7:3001^[0m^]8;;^\\
+
+    ^[38;5;16;48;5;231m                                 ^[0m
+    ^[38;5;16;48;5;231m                                 ^[0m
+    ^[38;5;16;48;5;231m    █▀▀▀▀▀█ ▄▀ ▄█▄ ██ █▀▀▀▀▀█    ^[0m
+    ^[38;5;16;48;5;231m    █ ███ █ ▀███▀ ▀▀█ █ ███ █    ^[0m
+    ^[38;5;16;48;5;231m    █ ▀▀▀ █ █▄ ▄ █▄█▄ █ ▀▀▀ █    ^[0m
+    ^[38;5;16;48;5;231m    ▀▀▀▀▀▀▀ █▄▀ █ ▀ ▀ ▀▀▀▀▀▀▀    ^[0m
+    ^[38;5;16;48;5;231m    █▀▄▀▄ ▀█  █▄ █▄   ██▀ ▀▀▄    ^[0m
+    ^[38;5;16;48;5;231m     ▀█▀▄▄▀▀ ▀▀  ██ ▄ █▄▀  ▀▀    ^[0m
+    ^[38;5;16;48;5;231m    ▀▄█  █▀▀█▄▄▄█▀█▀█▄█▀ █▄▀█    ^[0m
+    ^[38;5;16;48;5;231m    ▀▄▄▀ ▄▀  █  █▄▄ ▀▄▄█ ▄▀▄▀    ^[0m
+    ^[38;5;16;48;5;231m    ▀▀▀ ▀▀▀ █ ▀▀ ▀█ █▀▀▀███ ▄    ^[0m
+    ^[38;5;16;48;5;231m    █▀▀▀▀▀█ ▀ █▄ █ ██ ▀ █▄▄▀▀    ^[0m
+    ^[38;5;16;48;5;231m    █ ███ █ ▄ ▀██▄▀▄██▀▀█ ▄ ▀    ^[0m
+    ^[38;5;16;48;5;231m    █ ▀▀▀ █ ▄█▀███▀██▀ ▀▀█▀ ▀    ^[0m
+    ^[38;5;16;48;5;231m    ▀▀▀▀▀▀▀ ▀▀▀▀  ▀ ▀ ▀▀   ▀▀    ^[0m
+    ^[38;5;16;48;5;231m                                 ^[0m
+    ^[38;5;16;48;5;231m                                 ^[0m
+
+  ^[1mProject^[0m
+  ^[2m───────^[0m
+    shop/fix-cart
+    ^[2mstarted 18m ago^[0m  ^[33mby Claude^[0m
+
+  ^[1mConnected now^[0m
+  ^[2m─────────────^[0m
+    Browser
+
+  ^[1mProcess^[0m
+  ^[2m───────^[0m
+    script       web.js
+    pid          3001
+    started      Sat Jan  2 21:00:00 2027
+    listens at   *:3001
+
+  """
+
+let cart_in_a_pipe : str := """
+
+  Cart - Shop
+  ───────────
+    Mac     http://localhost:3001
+    Phone   http://192.0.2.7:3001
+
+  Project
+  ───────
+    shop/fix-cart
+    started 18m ago  by Claude
+
+  Connected now
+  ─────────────
+    Browser
+
+  Process
+  ───────
+    script       web.js
+    pid          3001
+    started      Sat Jan  2 21:00:00 2027
+    listens at   *:3001
+
+  """
+
+// With Tailscale its address gets the code, and the one of the network none.
+let cart_with_tailscale : str := """
+
+  ^[1mCart - Shop^[0m
+  ^[2m───────────^[0m
+    Mac         ^]8;;http://localhost:3001/^\\^[4;34mhttp://localhost:3001^[0m^]8;;^\\
+    Phone       ^]8;;http://192.0.2.7:3001/^\\^[4;34mhttp://192.0.2.7:3001^[0m^]8;;^\\
+    Tailscale   ^]8;;http://100.64.0.7:3001/^\\^[4;34mhttp://100.64.0.7:3001^[0m^]8;;^\\
+
+    ^[38;5;16;48;5;231m                                 ^[0m
+    ^[38;5;16;48;5;231m                                 ^[0m
+    ^[38;5;16;48;5;231m    █▀▀▀▀▀█ ▄▄█  █ █▀ █▀▀▀▀▀█    ^[0m
+    ^[38;5;16;48;5;231m    █ ███ █ ▀▄  ▄  █▄ █ ███ █    ^[0m
+    ^[38;5;16;48;5;231m    █ ▀▀▀ █ █▀█ █▀▄█  █ ▀▀▀ █    ^[0m
+    ^[38;5;16;48;5;231m    ▀▀▀▀▀▀▀ █ █▄▀ █ ▀ ▀▀▀▀▀▀▀    ^[0m
+    ^[38;5;16;48;5;231m    ▀▀ █▄▄▀▀ ▄ ███▄▀▀ ██▀ ▀▀▄    ^[0m
+    ^[38;5;16;48;5;231m     ▄ ▀█▀▀▄ ▄▄████▄  ▀██  ▀▀    ^[0m
+    ^[38;5;16;48;5;231m     ▄▄ █▀▀ █ ▀█ ▀█ ▄▄█▀ █▄▀█    ^[0m
+    ^[38;5;16;48;5;231m    ▀▄▄▀▀▄▀▄▄▀ █ ▄  █▄▄█ ▄▀▄▀    ^[0m
+    ^[38;5;16;48;5;231m    ▀▀ ▀ ▀▀ ▄▀▄ █▄▀██▀▀▀███ ▄    ^[0m
+    ^[38;5;16;48;5;231m    █▀▀▀▀▀█ ▀▄█▀█ ███ ▀ █▄▄██    ^[0m
+    ^[38;5;16;48;5;231m    █ ███ █ ▄  ▄   ▄▀█▀▀█ ▄ ▀    ^[0m
+    ^[38;5;16;48;5;231m    █ ▀▀▀ █ ▄▀▀   ▄▀▄█ ▀▀█▀ ▀    ^[0m
+    ^[38;5;16;48;5;231m    ▀▀▀▀▀▀▀ ▀ ▀ ▀   ▀  ▀   ▀▀    ^[0m
+    ^[38;5;16;48;5;231m                                 ^[0m
+    ^[38;5;16;48;5;231m                                 ^[0m
+
+  ^[1mProject^[0m
+  ^[2m───────^[0m
+    shop/fix-cart
+    ^[2mstarted 18m ago^[0m  ^[33mby Claude^[0m
+
+  ^[1mConnected now^[0m
+  ^[2m─────────────^[0m
+    Browser
+
+  ^[1mProcess^[0m
+  ^[2m───────^[0m
+    script       web.js
+    pid          3001
+    started      Sat Jan  2 21:00:00 2027
+    listens at   *:3001
+
+  """
+
+let main :=
+  | () -> with suite
+    with it "tells all about a port"
+      expect (detail_of 3000 (ask.paged (copied (own "Garden plan")))) "${all_of_3000}"
+    with it "tells about a port without a page"
+      expect (detail_of 3001 (ask.without (own "not web") (own ""))) "${all_of_3001}"
+      expect (
+        detail_of 3002 (ask.without (own "no page (404)") (own "http"))
+      ) "${all_of_3002}"
+    with it "has the address where a port listens alone"
+      expect (
+        detail_of 3003 (ask.without (own "no page (asks for https)") (own "https"))
+      ) "${all_of_3003}"
+      expect (detail_of 3004 (ask.without (own "not asked") (own ""))) "${all_of_3004}"
+    with it "shows a page with a code in a terminal, and without one in a pipe"
+      expect (cart true  80 card) "${cart_in_colors}"
+      expect (cart false 0  card) "${cart_in_a_pipe}"
+    with it "has one code, for the address by Tailscale if there is one"
+      expect (cart true 80 both) "${cart_with_tailscale}"
+    with it "has no code without colors or room for it"
+      expect (has_code (cart false 80 both)) "no"
+      expect (has_code (cart true  0  both)) "no"
+      expect (has_code (cart true  34 both)) "no"
+      expect (has_code (cart true  35 both)) "yes"
+      expect (has_code (lab true 42 (published "a-name-for-this-mac-of-31-bytes"))) "no"
+      expect (
+        has_code (lab true 43 (published "a-name-for-this-mac-of-31-bytes"))
+      ) "yes"
+    with it "has the page that Tailscale publishes for a port at localhost alone"
+      expect (top_of   (lab false 0  (published "mac"))) "${published_lab}"
+      expect (has_code (lab true  80 (published "mac"))) "yes"
+    with it "says so if the whole internet can open that"
+      expect (top_of (lab false 0 (opened "mac"))) "${public_lab}"
+      expect (
+        line_with "ts.net" (lab true 80 (opened "mac"))
+      ) "  Tailscale   ^]8;;https://mac.example.ts.net/^\\^[4;34mhttps://mac.example.ts.net^[0m^]8;;^\\  ^[33mpublic^[0m"
+    with it "says that only this Mac has any other port at localhost"
+      expect (top_of (lab false 0 "{}\n")) "${lab_alone}"
+
+let published_lab : str := """
+
+  Garden
+  ──────
+    Mac         http://localhost:3000
+    Tailscale   https://mac.example.ts.net
+
+  """
+
+let public_lab : str := """
+
+  Garden
+  ──────
+    Mac         http://localhost:3000
+    Tailscale   https://mac.example.ts.net  public
+
+  """
+
+let lab_alone : str := """
+
+  Garden
+  ──────
+    Mac     http://localhost:3000
+    Phone   only this Mac
+
+  """
+
+let has_code : string -> string / alloc, diverge, fail oom :=
+  | page -> match text.has "48;5;231m" (string.view page) with
+    | true  -> "yes"
+    | false -> "no"
+
+// A page down to what is connected now.
+let top_of : string -> string / alloc, diverge, fail oom :=
+  | page -> match text.cut "\nConnected now" (string.view page) with
+    | some (front, _) -> "${front}"
+    | none            -> "no such line"
+
+// The last line of a page that has a word.
+let line_with : str -> string -> string / alloc, diverge, fail oom :=
+  | word page -> text.lines (or_line word) "" (string.view page)
+
+let or_line : str -> string -> str -> string / alloc, fail oom :=
+  | word so_far line -> match text.has word line with
+    | true  -> "${line}"
+    | false -> so_far
+
+// What ifconfig says of a card in the network, and with that of Tailscale.
+let card : str := """
+  en0: flags=8863<UP,BROADCAST,RUNNING> mtu 1500
+  	inet 192.0.2.7 netmask 0xffffff00 broadcast 192.0.2.255
+  	status: active
+
+  """
+
+let both : str := """
+  en0: flags=8863<UP,BROADCAST,RUNNING> mtu 1500
+  	inet 192.0.2.7 netmask 0xffffff00 broadcast 192.0.2.255
+  	status: active
+  utun4: flags=8051<UP,POINTOPOINT,RUNNING,MULTICAST> mtu 1280
+  	inet 100.64.0.7 --> 100.64.0.7 netmask 0xffffffff
+  	inet6 fd7a:115c:a1e0::7 prefixlen 48
+
+  """
+
+// What Tailscale says if it publishes the port 3000 at a name, and if that is open to the
+// whole internet.
+let published : str -> string / alloc, fail oom :=
+  | name -> served name ""
+
+let opened : str -> string / alloc, fail oom :=
+  | name -> (
+    let line := "\"${name}.example.ts.net:443\": true";
+    served name (string.view line)
+  )
+
+let served : str -> str -> string / alloc, fail oom :=
+  | name line -> """
+    {
+      "Web": {
+        "${name}.example.ts.net:443": {
+          "Handlers": {
+            "/": {
+              "Proxy": "http://127.0.0.1:3000"
+            }
+          }
+        }
+      },
+      "AllowFunnel": {
+        ${line}
+      }
+    }
+    """
+
+// The view of a port that listens everywhere. An escape is shown as ^.
+let cart : bool -> u32 -> str -> string / alloc, diverge, fail oom, state :=
+  | colors columns cards -> (
+    let p := ports.port (
+      number  := 3001,
+      pid     := 3001,
+      parent  := 1,
+      others  := cons (3001, nil),
+      what    := copied (own "web.js"),
+      name    := copied (own "web"),
+      script  := copied (own "web.js"),
+      file    := "web.js",
+      called  := nothing (),
+      project := copied (own "shop/fix-cart"),
+      branch  := copied (own "fix-cart"),
+      network := true,
+      age     := 1080,
+      started := copied (own "Sat Jan  2 21:00:00 2027"),
+      users   := copied (own "Browser"),
+      callers := nil,
+      places  := copied (own "*:3001"),
+      way     := some wire.four,
+      agent   := command.claude,
+    );
+    let seen := ask.paged (copied (own "Cart - Shop"));
+    let far  := heard (cards := "${cards}", served := "");
+    let none := nil;
+    let runs := nil;
+    let all  := paint.text_of (
+      detail.shown colors columns (ref far) (ref none) (ref runs) (ref p) (ref seen)
+    );
+    escaped all
+  )
+
+let escaped : string -> string / alloc, diverge, fail oom :=
+  | all -> text.replace "\u{1b}" "^" (string.view all)
+
+// The port 3000, which listens at localhost alone, with what Tailscale says.
+let lab : bool -> u32 -> string -> string / alloc, diverge, fail oom, fs.read, state :=
+  | colors columns said -> (
+    let far  := heard (cards := "${both}", served := said);
+    let seen := ask.paged (copied (own "Garden"));
+    escaped (page_of 3000 colors columns far seen)
+  )
+
+// As in a pipe without Tailscale, and for the port 3002 also without a network.
+let detail_of :
+  u32 -> ask.answer -> string / alloc, diverge, fail oom, fs.read, state :=
+  | 3002 seen   -> page_of 3002 false 0 (heard (cards := "", served := "")) seen
+  | number seen ->
+    page_of number false 0 (heard (cards := "${card}", served := "")) seen
+
+let page_of :
+  u32 -> bool -> u32 -> heard -> ask.answer ->
+    string / alloc, diverge, fail oom, fs.read, state :=
+  | number colors columns far seen -> (
+    let (sockets, links, known) := lsof.read open_files;
+    let runs := with no_file
+      command.read (ref (argv.sealed "${running}")) (ref known);
+    let all := ports.known sockets (ref links) (ref runs);
+    told number colors columns (ref far) (ref all) (ref all) (ref runs) (ref seen)
+  )
+
+// No command line here names a file that is there.
+let no_file : (() -> a / (existing, state, e)) -> a / (state, e) :=
+  | (existing _ k) -> k none
+  | x              -> x
+
+let told :
+  u32 -> bool -> u32 -> ref heard -> ref (list ports.port) -> ref (list ports.port) ->
+    ref (list command.process) -> ref ask.answer ->
+    string / alloc, diverge, fail oom, state :=
+  | _ _ _ _ nil _ _ _ -> "nothing"
+  | number colors columns far (cons (p, _)) all runs seen when p.number = number ->
+    paint.text_of (detail.shown colors columns far all runs p seen)
+  | number colors columns far (cons (_, rest)) all runs seen ->
+    told number colors columns far rest all runs seen

@@ -35,6 +35,7 @@ let steps : str := """
   src LYR build MODULES ../test/parts.lyr --out ../.work/parts
   src LYR build MODULES ../test/asking.lyr --out ../.work/asking
   src LYR build MODULES ../test/layout.lyr --out ../.work/layout
+  src LYR build MODULES ../test/page.lyr --out ../.work/page
   src LYR build MODULES ../test/memory.lyr --out ../.work/memory
   src LYR build MODULES ../test/draft.lyr --out ../.work/draft
   src LYR build MODULES ../test/phone.lyr --out ../.work/phone
@@ -42,6 +43,7 @@ let steps : str := """
   .   .work/parts
   .   .work/asking 3
   .   .work/layout
+  .   .work/page
   .   .work/memory
   .   .work/draft
   .   .work/phone

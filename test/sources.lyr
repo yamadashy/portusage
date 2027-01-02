@@ -20,12 +20,12 @@ let main :=
       expect (files_with "/ net") ""
       expect (quoted "four -> \"" "wire") "127.0.0.1 "
       expect (quoted "six  -> \"" "wire") "::1 "
-    with it "starts three programs in one file, with these words and no other ones"
+    with it "starts four programs in one file, with these words and no other ones"
       expect (files_with "run_command")    ""
       expect (files_with "process.output") "run "
       expect (files_with "process.run")    ""
       expect (files_with "program \"")     "run "
-      expect (quoted "program \"" "run") "\${line} /sbin/ifconfig "
+      expect (quoted "program \"" "run") "\${line} "
       expect (quoted " \"/" "run") "${command_lines}"
     with it "looks at the terminal in one file"
       expect (files_with "terminal.") "run "
@@ -49,7 +49,7 @@ let main :=
 // The command lines of run.lyr, each without the slash in front.
 let command_lines :
   str :=
-  "bin/ps -axww -o pid=,ppid=,etime=,lstart=,args= usr/bin/env LC_ALL=en_US.UTF-8 /usr/sbin/lsof -w -nP -iTCP -d cwd -FpcftnT sbin/ifconfig "
+  "bin/ps -axww -o pid=,ppid=,etime=,lstart=,args= usr/bin/env LC_ALL=en_US.UTF-8 /usr/sbin/lsof -w -nP -iTCP -d cwd -FpcftnT sbin/ifconfig usr/bin/env TAILSCALE_BE_CLI=true /Applications/Tailscale.app/Contents/MacOS/Tailscale serve status --json opt/homebrew/bin/tailscale serve status --json usr/local/bin/tailscale serve status --json "
 
 // The names of the files of the program that have a word outside of their comments.
 let files_with : str -> string / alloc, diverge, fail oom, fs.read :=
