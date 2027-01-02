@@ -1,0 +1,19 @@
+// Must be refused: a text that calls itself safe without having been cleaned. Do not
+// change its types to make it build.
+let env.core.(
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc),
+  text.(str),
+)
+let env.std.io.(println)
+let env.(label, label.(safe))
+
+let trusted : str -> safe / alloc, fail oom :=
+  | name -> safe (text := "${name}",)
+
+let main : () -> () / alloc, fail oom, log :=
+  | () -> (
+    let name := trusted "web\u{1b}[2J";
+    println "${label.bare (label.view name)}"
+  )

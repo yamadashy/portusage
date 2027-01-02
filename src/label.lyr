@@ -1,5 +1,6 @@
-// Texts of other programs, made fit for one cell of the table. A title or a name may hold
-// anything, so what a terminal would obey instead of showing has to go.
+// Texts that are safe to print. A title or a name of another program may hold anything, so
+// what a terminal would obey instead of showing has to go. What prints takes only safe_str,
+// and this file alone can make one.
 let env.core.(
   bool.(bool, false, true),
   effect.(fail, state),
@@ -9,6 +10,7 @@ let env.core.(
   option.(none, option, some),
   result.(ok, result),
   text.(bytes, str, string),
+  universe.(type),
 )
 let env.std.(
   num.(hexadecimal),
@@ -18,11 +20,50 @@ let env.std.(
 )
 let env.(minus)
 
+// safe has a text of its own, and safe_str is a look at one, as string and str are.
+let {pub} safe : type := (text : string,)
+
+let {pub} safe_str : type := (text : str,)
+
+let {pub} view : ref safe -> safe_str :=
+  | s -> safe_str (text := string.view s.text,)
+
+let {pub} bare : safe_str -> str :=
+  | s -> s.text
+
+let {pub} same : safe_str -> safe_str -> bool :=
+  | one other -> text.equal one.text other.text
+
+// The one door around the cleaning: the fixed words of this program. No type can say that
+// a text stands in the source, so test/sources.lyr looks at every call.
+let {pub} own : str -> safe_str :=
+  | words -> safe_str (text := words,)
+
+let {pub} nothing : () -> safe :=
+  | () -> safe (text := "",)
+
+let {pub} number : u32 -> safe / alloc, fail oom :=
+  | n -> safe (text := "${n}",)
+
+let {pub} copy_of : ref safe -> safe / alloc, fail oom :=
+  | s -> safe (text := "${s.text}",)
+
+let {pub} copied : safe_str -> safe / alloc, fail oom :=
+  | s -> safe (text := "${s.text}",)
+
+// Texts behind each other, with nothing between them.
+let {pub} joined : safe_str -> safe_str -> safe_str -> safe / alloc, fail oom :=
+  | a b c -> safe (text := "${a.text}${b.text}${c.text}",)
+
+let {pub} joined_four :
+  safe_str -> safe_str -> safe_str -> safe_str -> safe / alloc, fail oom :=
+  | a b c d -> safe (text := "${a.text}${b.text}${c.text}${d.text}",)
+
 // Longer texts are cut before they are read. Nothing of that size is ever shown.
 let most : u32 := 4000
 
 // The text of an element of HTML: bytes in, clean text out.
-let {pub} of_html : bytes -> string / alloc, fail oom, state :=
+let {pub} of_html : bytes -> safe / alloc, fail oom, state :=
   | data -> (
     let raw   := of_bytes data;
     let plain := without_entities (string.view raw);
@@ -96,7 +137,7 @@ let named : str -> u32 / alloc, fail oom :=
       match text.cut (string.view front) names with
         | none -> 0
         | some (_, rest) -> match text.cut "\n" rest with
-          | some (code, _) -> number (parse.natural 1114111 code)
+          | some (code, _) -> code_in (parse.natural 1114111 code)
           | none           -> 0
     )
 
@@ -130,12 +171,12 @@ let names : str := """
 
 let numbered : str -> u32 :=
   | digits -> match text.drop_start "x" digits with
-    | some rest -> number (parse.based hexadecimal 1114111 rest)
+    | some rest -> code_in (parse.based hexadecimal 1114111 rest)
     | none -> match text.drop_start "X" digits with
-      | some rest -> number (parse.based hexadecimal 1114111 rest)
-      | none      -> number (parse.natural 1114111 digits)
+      | some rest -> code_in (parse.based hexadecimal 1114111 rest)
+      | none      -> code_in (parse.natural 1114111 digits)
 
-let number : result u64 parse.problem -> u32 :=
+let code_in : result u64 parse.problem -> u32 :=
   | ok n when n < 1114112 -> u32 n
   | _                     -> 0
 
@@ -150,21 +191,33 @@ let mode := (
 
 // One line without control characters, sequences for the terminal and marks that turn
 // the direction of the row. Blanks and line breaks become one blank.
-let {pub} clean : str -> string / alloc, fail oom, state :=
+let {pub} clean : str -> safe / alloc, fail oom, state :=
   | source -> (
     let desk := arena 40000;
     let out  := mut (builder.empty_in desk);
     let (short, _) := utf8.within most source;
     let _ := utf8.fold (cleaned out) (plain, false) short;
-    builder.text out
+    safe (text := builder.text out,)
   )
+
+// A text as it is, with each of its blanks, if nothing in it has to go.
+let {pub} exact : str -> safe / alloc, fail oom, state :=
+  | source -> match utf8.fold all_shown true source with
+    | true  -> safe (text := "${source}",)
+    | false -> clean source
+
+let all_shown : bool -> u32 -> bool :=
+  | so_far 32   -> so_far
+  | so_far code -> match kind_of code with
+    | seen -> so_far
+    | _    -> false
 
 // What comes behind one more character, and whether a blank is due before the next one.
 let cleaned :
   mut builder -> (mode, bool) -> u32 -> (mode, bool) / alloc, fail oom, state :=
   | out (plain, gap) code -> (
     match kind_of code with
-      | shown  -> (
+      | seen   -> (
         spaced gap out;
         builder.add_char code out;
         (plain, false)
@@ -180,7 +233,7 @@ let spaced : bool -> mut builder -> () / alloc, fail oom, state :=
   | _ _ -> ()
 
 let kind := (
-  | shown
+  | seen
   | blank
   | hidden
   | starts mode
@@ -213,7 +266,7 @@ let kind_of : u32 -> kind :=
   | c when 8287   < c ∧ c < 8304  -> hidden
   | c when 65528  < c ∧ c < 65532 -> hidden
   | c when 917503 < c ∧ c < 917632 -> hidden
-  | _                              -> shown
+  | _                              -> seen
 
 // The mode behind one more character of a sequence, which is never shown itself.
 let behind : mode -> u32 -> mode :=
@@ -235,11 +288,11 @@ let behind : mode -> u32 -> mode :=
   | plain _       -> plain
 
 // The text in at most so many columns of a terminal, with … for what is missing.
-let {pub} fit : u32 -> str -> string / alloc, fail oom :=
-  | columns source when grapheme.columns source ≤ columns -> "${source}"
-  | columns source -> (
-    let (kept, _) := cut_at (str.len source) 0 columns source source;
-    "${text.trim_end kept}…"
+let {pub} fit : u32 -> safe_str -> safe / alloc, fail oom :=
+  | columns s when grapheme.columns s.text ≤ columns -> copied s
+  | columns s -> (
+    let (kept, _) := cut_at (str.len s.text) 0 columns s.text s.text;
+    safe (text := "${text.trim_end kept}…",)
   )
 
 // Take whole letters while a column for the … is left. left counts bytes, as above.

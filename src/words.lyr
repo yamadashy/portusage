@@ -6,15 +6,21 @@ let env.core.(
   failure.(oom),
   mem.(alloc),
   num.(u32),
-  text.(str, string),
 )
+let env.label.(bare, copied, joined, number, own, safe, safe_str, view)
 
 // 40s, 18m, 5h or 3d, always rounded down.
-let {pub} age : u32 -> string / alloc, fail oom :=
-  | n when n < 60    -> "${n}s"
-  | n when n < 3600  -> "${div n 60}m"
-  | n when n < 86400 -> "${div n 3600}h"
-  | n                -> "${div n 86400}d"
+let {pub} age : u32 -> safe / alloc, fail oom :=
+  | n when n < 60    -> counted n (own "s")
+  | n when n < 3600  -> counted (div n 60)    (own "m")
+  | n when n < 86400 -> counted (div n 3600)  (own "h")
+  | n                -> counted (div n 86400) (own "d")
+
+let counted : u32 -> safe_str -> safe / alloc, fail oom :=
+  | n unit -> (
+    let digits := number n;
+    joined (view digits) unit (own "")
+  )
 
 // The same age in seconds, so that two ages that read alike are alike.
 let {pub} rounded : u32 -> u32 :=
@@ -23,10 +29,12 @@ let {pub} rounded : u32 -> u32 :=
   | n when n < 86400 -> div n 3600  * 3600
   | n                -> div n 86400 * 86400
 
-let {pub} scope : bool -> str :=
-  | true  -> "network"
-  | false -> "this Mac"
+let {pub} scope : bool -> safe_str :=
+  | true  -> own "network"
+  | false -> own "this Mac"
 
-let {pub} or_dash : str -> str :=
-  | ""   -> "-"
-  | text -> text
+// Names in a row, with a comma between them.
+let {pub} listed : safe_str -> safe_str -> safe / alloc, fail oom :=
+  | so_far name -> match bare so_far with
+    | "" -> copied name
+    | _  -> joined so_far (own ", ") name

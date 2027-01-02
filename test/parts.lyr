@@ -20,7 +20,9 @@ let env.std.(
 let env.(
   ask, argv, command,
   argv.(existing),
-  label, lsof, memory, ports, reply, run, title, words,
+  label,
+  label.(bare, copied, nothing, own, safe, view),
+  lsof, memory, ports, reply, run, title, words,
 )
 
 let main :=
@@ -67,30 +69,42 @@ let titles :=
 
 let title_in : str -> string / alloc, diverge, fail oom, state :=
   | page -> match title.find_title 0 (str.bytes page) with
-    | some found -> label.of_html found
+    | some found -> html_as_text found
     | none       -> "none"
+
+let html_as_text : bytes -> string / alloc, fail oom, state :=
+  | data -> text_of (label.of_html data)
+
+let text_of : safe -> string / alloc, fail oom :=
+  | s -> "${bare (view s)}"
+
+let cut : u32 -> str -> string / alloc, fail oom :=
+  | columns words -> text_of (label.fit columns (own words))
 
 let texts :=
   | () -> (
     with it "reads entities once"
       expect (
-        label.of_html (bytes "Tom &amp; Ann &lt;3 &quot;x&quot; &#39;y&#x27;")
+        html_as_text (bytes "Tom &amp; Ann &lt;3 &quot;x&quot; &#39;y&#x27;")
       ) "Tom & Ann <3 \"x\" 'y'"
-      expect (label.of_html (bytes "&amp;lt; &nope; R&D")) "&lt; &nope; R&D"
+      expect (html_as_text (bytes "&amp;lt; &nope; R&D")) "&lt; &nope; R&D"
       expect (
-        label.of_html (bytes "&copy; A &ndash; Z &rarr; &amp 38;")
+        html_as_text (bytes "&copy; A &ndash; Z &rarr; &amp 38;")
       ) "© A – Z → &amp 38;";
     with it "takes out what a terminal would obey"
-      expect (label.of_html (bytes "a\x1b[31mred\x1b[0m \x1b]0;owned\x07b")) "ared b"
-      expect (label.of_html (bytes "b&#27;[2J\xc2\x9b1mc\x00\x08\xe2\x80\xaed")) "bcd";
+      expect (html_as_text (bytes "a\x1b[31mred\x1b[0m \x1b]0;owned\x07b"))     "ared b"
+      expect (html_as_text (bytes "b&#27;[2J\xc2\x9b1mc\x00\x08\xe2\x80\xaed")) "bcd";
+    with it "keeps each blank of a text that has nothing to take out"
+      expect (text_of (label.exact "Fri Jan  1")) "Fri Jan  1"
+      expect (text_of (label.exact "Fri\u{1b}[2J Jan  1")) "Fri Jan 1";
     with it "shows a byte that is no UTF-8 as one"
-      expect (label.of_html (bytes "Caf\xe9 menu")) "Caf\u{fffd} menu";
+      expect (html_as_text (bytes "Caf\xe9 menu")) "Caf\u{fffd} menu";
     with it "cuts a text to columns and not to letters"
-      expect (label.fit 11 "Garden plan")  "Garden plan"
-      expect (label.fit 10 "Garden plan")  "Garden pl…"
-      expect (label.fit 8  "Garden plan")  "Garden…"
-      expect (label.fit 7  "日本語の題名") "日本語…"
-      expect (label.fit 8  "日本語の題名") "日本語…"
+      expect (cut 11 "Garden plan")  "Garden plan"
+      expect (cut 10 "Garden plan")  "Garden pl…"
+      expect (cut 8  "Garden plan")  "Garden…"
+      expect (cut 7  "日本語の題名") "日本語…"
+      expect (cut 8  "日本語の題名") "日本語…"
   )
 
 let answers :=
@@ -141,15 +155,15 @@ let judged : str -> string / alloc, diverge, fail oom, state :=
   | data -> (
     let r := reply.of (str.bytes data);
     match r.page with
-      | true  -> "page ${r.title}"
-      | false -> r.said
+      | true  -> "page ${bare (view r.title)}"
+      | false -> text_of r.said
   )
 
 let server_in : str -> string / alloc, diverge, fail oom, state :=
   | fields -> (
     let whole := "HTTP/1.0 404 No\r\n${fields}\r\n\r\n";
     let r     := reply.of (str.bytes (string.view whole));
-    r.server
+    text_of r.server
   )
 
 let lengths :=
@@ -310,9 +324,9 @@ let endings :=
 let written : u8 -> str -> str -> string / alloc, fail oom, state :=
   | status words errors -> (
     let ended := finished (status := status, text := "${words}", error := "${errors}");
-    match run.written "lsof" ended with
+    match run.written (own "lsof") ended with
       | ok text   -> text
-      | err cause -> cause
+      | err cause -> text_of cause
   )
 
 let processes :=
@@ -333,11 +347,16 @@ let processes :=
 
 let with_process : string -> ref command.process -> string / alloc, fail oom :=
   | so_far p -> (
-    let mark := match command.by p.agent with
+    let mark := match bare (command.by p.agent) with
       | ""          -> ""
       | "by Claude" -> " by Claude"
       | _           -> " by another one";
-    "${so_far}${p.pid} ${p.parent} ${p.age} '${p.started}' ${p.what}, ${p.name}${mark}\n"
+    let (start, what, name) := (
+      bare (view p.started),
+      bare (view p.what),
+      bare (view p.name),
+    );
+    "${so_far}${p.pid} ${p.parent} ${p.age} '${start}' ${what}, ${name}${mark}\n"
   )
 
 // What the command lines name, if it is there. The types have no fs.read, so these are all
@@ -417,7 +436,7 @@ let ran : str -> string / alloc, diverge, fail oom, state :=
   )
 
 let with_script : string -> ref command.process -> string / alloc, fail oom :=
-  | so_far p -> "${so_far}${p.what}, ${p.name}, ${p.file}"
+  | so_far p -> "${so_far}${bare (view p.what)}, ${bare (view p.name)}, ${p.file}"
 
 // An agent starts a shell, this one a launcher, and that one the server.
 let agents :=
@@ -443,7 +462,7 @@ let started_by : str -> string / alloc, diverge, fail oom, fs.read, state :=
   )
 
 let with_agent : string -> ref ports.port -> string / alloc, fail oom :=
-  | so_far p -> "${so_far}${command.by p.agent}"
+  | so_far p -> "${so_far}${bare (command.by p.agent)}"
 
 // From here on: the file of answers.
 
@@ -453,12 +472,12 @@ let remembered :=
   | () -> (
     with it "keeps a page at once"
       expect (
-        kept 1 (page "Garden plan")
+        kept 1 (ask.paged (copied (own "Garden plan")))
       ) "3000\t501\tFri Jan  1 21:00:00 2027\tpage\tGarden plan\n";
     with it "keeps another answer from 30 seconds on"
-      expect (kept 29 (ask.without "no page (404)" "http")) ""
+      expect (kept 29 (ask.without (own "no page (404)") (own "http"))) ""
       expect (
-        kept 30 (ask.without "no page (404)" "http")
+        kept 30 (ask.without (own "no page (404)") (own "http"))
       ) "3000\t501\tFri Jan  1 21:00:00 2027\tno page (404)\t\n";
     with it "knows the answer of the same process"
       expect (recalled "3000\t501\t${start}\tpage\tGarden plan\n") "page Garden plan"
@@ -479,10 +498,6 @@ let remembered :=
       expect (recalled "") "asks"
   )
 
-let page : string -> ask.answer / alloc, fail oom :=
-  | name ->
-    ask.answer (page := true, title := name, said := "", server := "", scheme := "http")
-
 let port_of : u32 -> ports.port / alloc, fail oom :=
   | age ->
     ports.port (
@@ -490,19 +505,19 @@ let port_of : u32 -> ports.port / alloc, fail oom :=
       pid     := 501,
       parent  := 1,
       others  := nil,
-      what    := "web.js",
-      name    := "web",
-      script  := "web.js",
+      what    := copied (own "web.js"),
+      name    := copied (own "web"),
+      script  := copied (own "web.js"),
       file    := "/code/web.js",
-      called  := "",
-      project := "shop",
-      branch  := "",
+      called  := nothing (),
+      project := copied (own "shop"),
+      branch  := nothing (),
       network := false,
       age     := age,
-      started := "${start}",
-      users   := "",
+      started := copied (own start),
+      users   := nothing (),
       callers := nil,
-      places  := "",
+      places  := nothing (),
       way     := 4,
       agent   := command.nobody,
     )
@@ -512,7 +527,8 @@ let kept : u32 -> ask.answer -> string / alloc, diverge, fail oom, state :=
     let old  := memory.read "";
     let runs := no_process ();
     let all  := cons ((port_of age, seen), nil);
-    memory.renewed (ref old) (ref runs) (ref all)
+    let next := memory.renewed (ref old) (ref runs) (ref all);
+    "${memory.text_of next}"
   )
 
 let no_process : () -> list command.process :=
@@ -525,15 +541,15 @@ let recalled : string -> string / alloc, diverge, fail oom, state :=
     match memory.answer_of (ref p) (ref known) with
       | none   -> "asks"
       | some a -> match a.page with
-        | true  -> "page ${a.title}"
-        | false -> a.said
+        | true  -> "page ${bare (view a.title)}"
+        | false -> text_of a.said
   )
 
 let ages :=
   | () -> with it "says an age in one unit"
-    expect (words.age 59)     "59s"
-    expect (words.age 60)     "1m"
-    expect (words.age 3599)   "59m"
-    expect (words.age 3600)   "1h"
-    expect (words.age 86399)  "23h"
-    expect (words.age 172800) "2d"
+    expect (text_of (words.age 59))     "59s"
+    expect (text_of (words.age 60))     "1m"
+    expect (text_of (words.age 3599))   "59m"
+    expect (text_of (words.age 3600))   "1h"
+    expect (text_of (words.age 86399))  "23h"
+    expect (text_of (words.age 172800)) "2d"

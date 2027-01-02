@@ -6,87 +6,122 @@ let env.core.(
   mem.(alloc, ref),
   num.(u32),
   option.(none, some),
-  text.(str, string),
 )
-let env.std.(list, list.(cons, list, nil), text)
-let env.(ask, command.(process), label, minus, ports, ports.(port), words)
+let env.std.(list, list.(cons, list, nil))
+let env.(
+  ask,
+  command.(process),
+  label,
+  label.(bare, copied, joined, nothing, number, own, safe, safe_str, view),
+  paint,
+  paint.(line, plain),
+  ports,
+  ports.(port),
+  words,
+)
 
-// Each line goes behind those before it at once. If many texts wait for the last one, the
-// build cuts the functions of the whole program into small parts, for 30 KB of code.
+// Here and in groups.lyr a function that has many texts to print makes one after the other
+// and prints it at once. If too many wait for the last one, the build cuts the functions of
+// the whole program into small parts, for 25 KB of code.
 let {pub} shown :
   ref (list port) -> ref (list process) -> ref port -> ref ask.answer ->
-    string / alloc, fail oom :=
+    line / alloc, fail oom :=
   | all processes p seen ->
-    "${p.number}  ${p.what}\n\n"
+    headed p.number (view p.what)
       |> with_page p seen
-      |> with_process all processes p
+      |> with_process processes p
+      |> with_others all p
       |> with_address p seen
 
-let with_page : ref port -> ref ask.answer -> string -> string / alloc, fail oom :=
+let headed : u32 -> safe_str -> line / alloc, fail oom :=
+  | port what -> (
+    let digits := number port;
+    let title  := joined (view digits) (own "  ") what;
+    paint.blank ()
+      |> paint.word false plain 0 (view title)
+      |> paint.ended
+      |> paint.ended
+  )
+
+let with_page : ref port -> ref ask.answer -> line -> line / alloc, fail oom :=
   | p seen so_far -> (
-    let page := label.fit 160 (in_words seen);
-    let url  := match string.view seen.scheme with
-      | "" -> ""
-      | s  -> "${s}://localhost:${p.number}/";
-    so_far
-      |> line "page" (string.view page)
-      |> line "open" (string.view url)
-      |> line "project" (string.view p.project)
-      |> line "branch" (string.view p.branch)
+    let page    := label.fit 160 (in_words seen);
+    let said    := so_far |> of (own "page") page;
+    let url     := address_of p.number (view seen.scheme);
+    let opened  := said |> of (own "open") url;
+    let project := opened |> of (own "project") p.project;
+    project |> of (own "branch") p.branch
   )
 
-let in_words : ref ask.answer -> str :=
-  | seen -> match (seen.page, string.view seen.title) with
-    | (false, _)    -> string.view seen.said
-    | (true, "")    -> "a page without a title"
-    | (true, title) -> title
+let in_words : ref ask.answer -> safe_str :=
+  | seen -> match (seen.page, bare (view seen.title)) with
+    | (false, _) -> view seen.said
+    | (true, "") -> own "a page without a title"
+    | (true, _)  -> view seen.title
 
-let with_process :
-  ref (list port) -> ref (list process) -> ref port -> string ->
-    string / alloc, fail oom :=
-  | all processes p so_far -> (
+let address_of : u32 -> safe_str -> safe / alloc, fail oom :=
+  | port scheme -> match bare scheme with
+    | "" -> nothing ()
+    | _  -> (
+      let digits := number port;
+      label.joined_four scheme (own "://localhost:") (view digits) (own "/")
+    )
+
+let with_process : ref (list process) -> ref port -> line -> line / alloc, fail oom :=
+  | processes p so_far ->
+    so_far
+      |> made (own "pid") (list.look number_after (nothing ()) (ref p.others))
+      |> made (own "started") (start_of p)
+      |> made (own "started by") (chain 30 processes (nothing ()) p.parent)
+
+let start_of : ref port -> safe / alloc, fail oom :=
+  | p -> (
     let age := words.age p.age;
-    so_far
-      |> owned "pid" (list.look number_after "" (ref p.others))
-      |> owned "started" "${p.started}, ${age} ago"
-      |> owned "started by" (chain 30 processes "" p.parent)
-      |> owned "also has" (list.look (same_process p) "" all)
-      |> owned "started with" (list.look (same_moment p) "" all)
+    label.joined_four (view p.started) (own ", ") (view age) (own " ago")
   )
 
-let with_address : ref port -> ref ask.answer -> string -> string / alloc, fail oom :=
+// The other ports that belong to this one.
+let with_others : ref (list port) -> ref port -> line -> line / alloc, fail oom :=
+  | all p so_far ->
+    so_far
+      |> made (own "also has") (list.look (same_process p) (nothing ()) all)
+      |> made (own "started with") (list.look (same_moment p) (nothing ()) all)
+
+let with_address : ref port -> ref ask.answer -> line -> line / alloc, fail oom :=
   | p seen so_far ->
     so_far
-      |> line "listens at" (string.view p.places)
-      |> line "scope" (words.scope p.network)
-      |> line "used by" (words.or_dash (string.view p.users))
-      |> line "server" (string.view seen.server)
+      |> of (own "listens at") p.places
+      |> paint.fact (own "scope") (words.scope p.network)
+      |> paint.fact (own "used by") (or_dash (view p.users))
+      |> of (own "server") seen.server
 
-// A fact that is not there has no line.
-let line : str -> str -> string -> string / alloc, fail oom :=
-  | _ "" so_far -> so_far
-  | name value so_far -> (
-    let gap := text.repeat (minus.or_0 13 (str.len name)) " ";
-    "${so_far}  ${name}${gap}${value}\n"
-  )
+let or_dash : safe_str -> safe_str :=
+  | users -> match bare users with
+    | "" -> own "-"
+    | _  -> users
+
+let of : safe_str -> ref safe -> line -> line / alloc, fail oom :=
+  | name value so_far -> paint.fact name (view value) so_far
 
 // The same for a text that was made for it.
-let owned : str -> string -> string -> string / alloc, fail oom :=
-  | name value so_far -> line name (string.view value) so_far
+let made : safe_str -> safe -> line -> line / alloc, fail oom :=
+  | name value so_far -> paint.fact name (view value) so_far
 
-let number_after : string -> ref u32 -> string / alloc, fail oom :=
-  | "" n     -> "${u32 n}"
-  | so_far n -> "${so_far}, ${u32 n}"
+let number_after : safe -> ref u32 -> safe / alloc, fail oom :=
+  | so_far n -> (
+    let digits := number (u32 n);
+    words.listed (view so_far) (view digits)
+  )
 
-let same_process : ref port -> string -> ref port -> string / alloc, fail oom :=
+let same_process : ref port -> safe -> ref port -> safe / alloc, fail oom :=
   | p so_far q when (q.pid = p.pid) ∧ ¬(q.number = p.number) ->
     number_after so_far q.number
   | _ so_far _ -> so_far
 
 // Servers that one program has started in the same second belong together.
-let same_moment : ref port -> string -> ref port -> string / alloc, fail oom :=
+let same_moment : ref port -> safe -> ref port -> safe / alloc, fail oom :=
   | p so_far q when ¬(q.pid = p.pid) ∧ (q.parent = p.parent) ∧ 1 < p.parent -> (
-    match text.equal (string.view q.started) (string.view p.started) with
+    match label.same (view q.started) (view p.started) with
       | true  -> number_after so_far q.number
       | false -> so_far
   )
@@ -94,15 +129,13 @@ let same_moment : ref port -> string -> ref port -> string / alloc, fail oom :=
 
 // The names of the parents, the nearest first, up to an app. The number ends a circle,
 // which one snapshot cannot have.
-let chain : u32 -> ref (list process) -> string -> u32 -> string / alloc, fail oom :=
+let chain : u32 -> ref (list process) -> safe -> u32 -> safe / alloc, fail oom :=
   | 0 _ so_far _ -> so_far
   | left processes so_far pid when 1 < pid -> (
     match ports.find pid processes with
       | none   -> so_far
       | some p -> (
-        let more := match string.view so_far with
-          | "" -> "${p.what}"
-          | s  -> "${s}, ${p.what}";
+        let more := words.listed (view so_far) (view p.what);
         match p.app with
           | true  -> more
           | false -> chain (left - 1) processes more p.parent

@@ -11,7 +11,7 @@ let env.core.(
   task.(async, future, join),
 )
 let env.std.(list, list.(cons, list, nil))
-let env.(ask, ask.(answer, loopback), memory, ports, ports.(port))
+let env.(ask, ask.(answer, loopback), label.(own), memory, ports, ports.(port))
 
 // What each port has answered, now or when it was asked before. All that have to be asked
 // are asked at the same time. Each has its own limit, so the slowest one decides.
@@ -30,14 +30,14 @@ let between :
   | page from stop before known when from < stop -> (
     let middle := from + div (stop - from) 2;
     let first  := future (between page from middle before known);
-    let own    := future (done page (step_for middle before known));
+    let mine   := future (done page (step_for middle before known));
     let later  := future (between page (middle + 1) stop before known);
-    in_line (join (first, own, later)).await
+    in_line (join (first, mine, later)).await
   )
   | _ _ _ _ _ -> nil
 
 let in_line : (list answer, answer, list answer) -> list answer / alloc, fail oom :=
-  | (left, own, right) -> list.append (cons (own, right)) left
+  | (left, mine, right) -> list.append (cons (mine, right)) left
 
 // What there is to do for a port: nothing if its answer is there, or to ask it.
 let step := (
@@ -50,9 +50,9 @@ let step_for :
   | 0 before (cons (p, _))    -> match (memory.answer_of p before, ports.way p) with
     | (some known, _) -> is_known known
     | (_, some way)   -> asks (way, p.number)
-    | _               -> is_known (ask.without "not asked" "")
+    | _               -> is_known (ask.without (own "not asked") (own ""))
   | n before (cons (_, rest)) -> step_for (n - 1) before rest
-  | _ _ nil -> is_known (ask.without "not asked" "")
+  | _ _ nil -> is_known (ask.without (own "not asked") (own ""))
 
 let done :
   (loopback -> u32 -> answer / (alloc, async, diverge, fail oom, state, e)) -> step ->

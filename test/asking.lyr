@@ -17,7 +17,12 @@ let env.std.(
   list.(cons, list, nil),
   text,
 )
-let env.(ask, asking, command, memory, ports, ports.(port))
+let env.(
+  ask, asking, command,
+  label.(bare, copied, nothing, own, view),
+  memory, ports,
+  ports.(port),
+)
 
 // An answer that is asked for has the name of the server, which the file does not keep. So
 // that name tells who was asked now. The file of answers goes from each look to the next
@@ -85,7 +90,8 @@ let looked :
     let said := asking.all server (ref old) (ref all);
     let seen := list.zip said all;
     let has  := list.look with_answer "" (ref seen);
-    ("${told}${title}:${has}\n", memory.renewed (ref old) (ref runs) (ref seen))
+    let next := memory.renewed (ref old) (ref runs) (ref seen);
+    ("${told}${title}:${has}\n", "${memory.text_of next}")
   )
 
 // The last line of a file without its end counts as none.
@@ -96,14 +102,14 @@ let server : ask.loopback -> u32 -> ask.answer / alloc, fail oom :=
   | _ 3003 -> said true  "shop" ""
   | _ _    -> said false ""     "no page (404)"
 
-let said : bool -> string -> string -> ask.answer / alloc, fail oom :=
+let said : bool -> str -> str -> ask.answer / alloc, fail oom :=
   | page title words ->
     ask.answer (
       page   := page,
-      title  := title,
-      said   := words,
-      server := "here",
-      scheme := "http",
+      title  := copied (own title),
+      said   := copied (own words),
+      server := copied (own "here"),
+      scheme := copied (own "http"),
     )
 
 let with_answer : string -> ref (port, ask.answer) -> string / alloc, fail oom :=
@@ -111,10 +117,10 @@ let with_answer : string -> ref (port, ask.answer) -> string / alloc, fail oom :
     let comma := match string.view so_far with
       | "" -> ""
       | _  -> ",";
-    let now := match string.view a.server with
+    let now := match bare (view a.server) with
       | "" -> ""
       | _  -> " now";
-    "${so_far}${comma} ${a.title}${a.said}${now}"
+    "${so_far}${comma} ${bare (view a.title)}${bare (view a.said)}${now}"
   )
 
 let no_process : () -> list command.process :=
@@ -138,19 +144,19 @@ let port_of : u32 -> u32 -> u32 -> u32 -> str -> port / alloc, fail oom :=
       pid     := pid,
       parent  := 1,
       others  := nil,
-      what    := "web.js",
-      name    := "web",
-      script  := "web.js",
+      what    := copied (own "web.js"),
+      name    := copied (own "web"),
+      script  := copied (own "web.js"),
       file    := "/code/web.js",
-      called  := "",
-      project := "shop",
-      branch  := "",
+      called  := nothing (),
+      project := copied (own "shop"),
+      branch  := nothing (),
       network := false,
       age     := age,
-      started := "${started}",
-      users   := "",
+      started := copied (own started),
+      users   := nothing (),
       callers := nil,
-      places  := "",
+      places  := nothing (),
       way     := way,
       agent   := command.nobody,
     )

@@ -18,14 +18,14 @@ let env.std.(
   testing.(expect, it, suite),
   text,
 )
-let env.(draft, memory)
+let env.(draft)
 
 let main :=
   | () -> with suite
     with it "keeps the draft of a run while another one saves"
       let folder := empty "turns"
       let first  := draft.begin (string.view folder) "answers"
-      memory.save (string.view folder) "second\n"
+      put (filled "second\n" (draft.begin (string.view folder) "answers"))
       expect (told folder) "answers 384 second, a draft 384 , "
       let full := filled "first\n" first
       expect (told folder) "answers 384 second, a draft 384 first, "

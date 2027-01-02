@@ -12,15 +12,21 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.std.(num.u32, text)
-let env.(label, octets, octets.(find, here, part), title)
+let env.(
+  label,
+  label.(copied, joined, nothing, number, own, safe, safe_str, view),
+  octets,
+  octets.(find, here, part),
+  title,
+)
 
 // title is that of a page, or "", and said what to tell of an answer that is no page, or
 // "" if nothing has come that can be judged. server is what the server calls itself, or "".
 let {pub} reply := (
   page   : bool,
-  title  : string,
-  said   : string,
-  server : string,
+  title  : safe,
+  said   : safe,
+  server : safe,
   http   : bool,
 )
 
@@ -112,44 +118,64 @@ let {pub} has_title : bytes -> bool :=
       | none   -> false
 
 let {pub} of : bytes -> reply / alloc, fail oom, state :=
-  | data when slice.len data < 5 ∨ ¬(speaks_http data) -> no_page "not web" "" false
+  | data when slice.len data < 5 ∨ ¬(speaks_http data) ->
+    no_page (copied (own "not web")) (nothing ()) false
   | data -> match body_of data with
-    | none      -> no_page "" "" true
+    | none      -> no_page (nothing ()) (nothing ()) true
     | some body -> judged (status_of data) body data (server_in body data)
 
-let no_page : string -> string -> bool -> reply :=
+let no_page : safe -> safe -> bool -> reply :=
   | said server http ->
-    reply (page := false, title := "", said := said, server := server, http := http)
+    reply (
+      page   := false,
+      title  := nothing (),
+      said   := said,
+      server := server,
+      http   := http,
+    )
 
-let judged : u32 -> u32 -> bytes -> string -> reply / alloc, fail oom, state :=
+let judged : u32 -> u32 -> bytes -> safe -> reply / alloc, fail oom, state :=
   | status body data server -> (
     let kind := kind_of body data;
     match (readable status kind, status) with
       | (true, _)    -> titled kind (title_in body data) server
-      | (false, 200) -> no_page "no page (${word kind})" server true
-      | (false, 0)   -> no_page "no page (no status)"    server true
-      | (false, n)   -> no_page "no page (${n})"         server true
+      | (false, 200) -> no_page (because (word kind)) server true
+      | (false, 0)   -> no_page (because (own "no status")) server true
+      | (false, n)   -> (
+        let digits := number n;
+        no_page (because (view digits)) server true
+      )
   )
 
-// Without a type an answer counts as HTML if it has a title.
-let titled : content -> string -> string -> reply / alloc, fail oom :=
-  | unnamed "" server -> no_page "no page (no type)" server true
-  | _ title server    ->
-    reply (page := true, title := title, said := "", server := server, http := true)
+let because : safe_str -> safe / alloc, fail oom :=
+  | reason -> joined (own "no page (") reason (own ")")
 
-let title_in : u32 -> bytes -> string / alloc, fail oom, state :=
+// Without a type an answer counts as HTML if it has a title.
+let titled : content -> safe -> safe -> reply / alloc, fail oom :=
+  | kind title server -> match (kind, label.bare (view title)) with
+    | (unnamed, "") -> no_page (because (word kind)) server true
+    | _ ->
+      reply (
+        page   := true,
+        title  := title,
+        said   := nothing (),
+        server := server,
+        http   := true,
+      )
+
+let title_in : u32 -> bytes -> safe / alloc, fail oom, state :=
   | body data -> match title.find_title body data with
-    | none      -> ""
+    | none      -> nothing ()
     | some name -> label.of_html name
 
-let server_in : u32 -> bytes -> string / alloc, fail oom, state :=
+let server_in : u32 -> bytes -> safe / alloc, fail oom, state :=
   | body data -> (
     let first  := label.clean (field "\nserver:" body data);
     let second := label.clean (field "\nx-powered-by:" body data);
-    match (string.view first, string.view second) with
+    match (label.bare (view first), label.bare (view second)) with
       | (_, "") -> first
       | ("", _) -> second
-      | _       -> "${first}, ${second}"
+      | _       -> joined (view first) (own ", ") (view second)
   )
 
 // 0 for a status that is no number.
@@ -158,14 +184,14 @@ let status_of : bytes -> u32 :=
     | ok n  -> n
     | err _ -> 0
 
-let word : content -> str :=
-  | html    -> "HTML"
-  | json    -> "JSON"
-  | words   -> "plain text"
-  | events  -> "event stream"
-  | image   -> "image"
-  | unnamed -> "no type"
-  | other   -> "another type"
+let word : content -> safe_str :=
+  | html    -> own "HTML"
+  | json    -> own "JSON"
+  | words   -> own "plain text"
+  | events  -> own "event stream"
+  | image   -> own "image"
+  | unnamed -> own "no type"
+  | other   -> own "another type"
 
 // Where an answer sends the reader: nowhere, to another path of the same port, or to a
 // place that this program does not ask.
@@ -182,7 +208,7 @@ let {pub} target_of : u32 -> str -> bytes -> target / alloc, fail oom :=
       | none -> stays
       | some body -> match field "\nlocation:" body data with
         | ""    -> stays
-        | place -> safe (within port path (without_mark place))
+        | place -> sendable (within port path (without_mark place))
   )
   | _ _ _ -> stays
 
@@ -214,12 +240,12 @@ let behind_host : u32 -> str -> target / alloc, fail oom :=
     let (host, path) := match text.cut "/" place with
       | some found -> found
       | none       -> (place, "");
-    match own port host with
+    match is_own port host with
       | true  -> goes "/${path}"
       | false -> leaves
   )
 
-let own : u32 -> str -> bool / alloc, fail oom :=
+let is_own : u32 -> str -> bool / alloc, fail oom :=
   | port host -> match host with
     | "localhost" -> decide_bool (port = 80)
     | "127.0.0.1" -> decide_bool (port = 80)
@@ -251,7 +277,7 @@ let before_query : str -> str :=
     | none            -> place
 
 // The path goes into the next request, so a blank or a line break must not be in it.
-let safe : target -> target :=
+let sendable : target -> target :=
   | goes path -> (
     match visible 0 (str.bytes (string.view path)) with
       | true  -> goes path

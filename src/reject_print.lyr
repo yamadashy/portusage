@@ -1,0 +1,17 @@
+// Must be refused: the path of a script shown as it is. A folder can have a name that a
+// terminal obeys. Do not change its types to make it build.
+let env.core.(
+  effect.(fail, log),
+  failure.(oom),
+  mem.(alloc, ref),
+  text.(string),
+)
+let env.std.io.(println)
+let env.(label.(own), paint, paint.(line))
+
+let with_script : ref string -> line -> line / alloc, fail oom :=
+  | file so_far -> so_far |> paint.fact (own "script") (string.view file)
+
+let main : () -> () / alloc, fail oom, log :=
+  | () ->
+    println (paint.text_of (with_script "/code/\u{1b}[2J/web.js" (paint.blank ())))

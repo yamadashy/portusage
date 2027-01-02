@@ -15,7 +15,7 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.std.(net.tcp, process, time)
-let env.(octets, reply)
+let env.(label, label.(copied, nothing, own, safe, safe_str, view), octets, reply)
 
 // The two addresses of this computer that only itself can reach.
 let {pub} loopback := (
@@ -53,10 +53,10 @@ let trail := (followed : hops,)
 // that has no page. scheme is how to open it in a browser, or "".
 let {pub} answer := (
   page   : bool,
-  title  : string,
-  said   : string,
-  server : string,
-  scheme : string,
+  title  : safe,
+  said   : safe,
+  server : safe,
+  scheme : safe,
 )
 
 let {pub} page :
@@ -73,11 +73,11 @@ let {pub} page :
   )
 
 let judged : ending -> bytes -> answer / alloc, fail oom, state :=
-  | refused _ -> without "no answer" ""
-  | closed _  -> without "not web"   ""
-  | secure _  -> without "no page (asks for https)" "https"
+  | refused _ -> without (own "no answer") (own "")
+  | closed _  -> without (own "not web")   (own "")
+  | secure _  -> without (own "no page (asks for https)") (own "https")
   | away _    -> untitled ()
-  | late data when slice.len data = 0 -> without "no answer" ""
+  | late data when slice.len data = 0 -> without (own "no answer") (own "")
   | _ data -> read (reply.of data)
 
 // A server that sends the reader on has a page, even if its answer comes too late.
@@ -92,25 +92,44 @@ let behind_redirect : ending -> bytes -> answer / alloc, fail oom, state :=
   | _ _ -> untitled ()
 
 let untitled :=
-  | () -> answer (page := true, title := "", said := "", server := "", scheme := "http")
+  | () -> paged (nothing ())
 
-let {pub} without : string -> string -> answer :=
+let {pub} paged : safe -> answer / alloc, fail oom :=
+  | title ->
+    answer (
+      page   := true,
+      title  := title,
+      said   := nothing (),
+      server := nothing (),
+      scheme := copied (own "http"),
+    )
+
+let {pub} without : safe_str -> safe_str -> answer / alloc, fail oom :=
   | words scheme ->
-    answer (page := false, title := "", said := words, server := "", scheme := scheme)
+    answer (
+      page   := false,
+      title  := nothing (),
+      said   := copied words,
+      server := nothing (),
+      scheme := copied scheme,
+    )
 
 // An answer whose head has not ended is none.
 let read : reply.reply -> answer / alloc, fail oom :=
-  | r -> match (r.http, r.page, string.view r.said) with
-    | (false, _, _)  -> without r.said ""
-    | (_, false, "") -> without "no answer" "http"
-    | _ ->
-      answer (
-        page   := r.page,
-        title  := r.title,
-        said   := r.said,
-        server := r.server,
-        scheme := "http",
-      )
+  | r when r.http ∧ ¬r.page ∧ label.same (view r.said) (own "") ->
+    without (own "no answer") (own "http")
+  | r -> (
+    let scheme := match r.http with
+      | true  -> own "http"
+      | false -> own "";
+    answer (
+      page   := r.page,
+      title  := r.title,
+      said   := r.said,
+      server := r.server,
+      scheme := copied scheme,
+    )
+  )
 
 let after_limit : () -> ending / async :=
   | () -> (

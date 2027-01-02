@@ -58,6 +58,9 @@ let refused : str := """
   reject_loop.lyr Nothing shows that the calls of letters end
   reject_minus.lyr Nothing proves what the function asks for
   reject_line.lyr This type keeps its representation private to its module
+  reject_print.lyr Expected safe_str, found str
+  reject_title.lyr Expected safe, found string
+  reject_safe.lyr This type keeps its representation private to its module
   reject_draft.lyr Expected ready, found fresh
   reject_draft_twice.lyr An earlier use moved full, and a value of type ready does not copy
 

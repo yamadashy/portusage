@@ -22,9 +22,12 @@ let env.std.(
 let env.(
   ask, asking,
   command.(process),
-  detail, groups,
+  detail, groups, label,
+  label.(joined, own, safe, view),
   lsof.(link, socket),
-  memory, ports,
+  memory, paint,
+  paint.(line, plain),
+  ports,
   ports.(port),
   run,
 )
@@ -45,11 +48,12 @@ let help : str := """
 
   """
 
-// How a run ends: with a text for the output and one for the memory in a folder, or with
+// How a run ends: with lines for the output and answers for the memory in a folder, or with
 // words about what is wrong.
 let ending := (
-  | shown  (string, string, string)
-  | failed string
+  | shown  (line, string, memory.answers)
+  | failed safe
+  | helped
   | misused
 )
 
@@ -60,12 +64,13 @@ let main :
     exit / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, net, process, state :=
   | () -> match answered (argument 0) (argument 1) with
     | misused -> usage ()
+    | helped  -> printed "${help}"
     | failed cause -> (
-      warn "portusage: ${cause}";
+      warn "portusage: ${label.bare (view cause)}";
       failure 1
     )
-    | shown (text, folder, next) -> (
-      let how := printed text;
+    | shown (lines, folder, next) -> (
+      let how := printed (paint.text_of lines);
       memory.save (string.view folder) next;
       how
     )
@@ -74,7 +79,7 @@ let answered :
   option string -> option string ->
     ending / alloc, async, diverge, fail oom, fs.read, io, net, process, state :=
   | none _               -> looked 0
-  | (some "--help") none -> shown ("${help}", "", "")
+  | (some "--help") none -> helped
   | (some word)     none -> asked (u32.parse (string.view word))
   | _ _ -> misused
 
@@ -158,23 +163,39 @@ let asked_at :
 // What the file remembers is read once more here, since both views change it.
 let told :
   u32 -> look -> list ask.answer -> ending / alloc, fail oom, io, process, state :=
-  | 0 _ nil      -> shown ("No TCP port is listening.\n", "", "")
-  | number _ nil -> failed "nothing listens on port ${number}"
+  | 0 _ nil      -> nowhere ()
+  | number _ nil -> unheard number
   | number l answers -> (
-    let seen := list.zip answers l.ports;
-    let text := match number with
+    let seen  := list.zip answers l.ports;
+    let lines := match number with
       | 0 -> table (ref l.processes) (ref seen)
       | _ -> details (ref l.others) (ref l.processes) (ref seen);
     let before := memory.read (string.view l.file);
     let next   := memory.renewed (ref before) (ref l.processes) (ref seen);
-    match text.equal (string.view l.file) (string.view next) with
-      | true  -> shown (text, "", "")
-      | false -> shown (text, l.folder, next)
+    match text.equal (string.view l.file) (memory.text_of next) with
+      | true  -> shown (lines, "", memory.nothing ())
+      | false -> shown (lines, l.folder, next)
+  )
+
+let nowhere : () -> ending / alloc, fail oom :=
+  | () -> (
+    let words := own "No TCP port is listening.";
+    let lines :=
+      paint.blank ()
+        |> paint.word false plain 0 words
+        |> paint.ended;
+    shown (lines, "", memory.nothing ())
+  )
+
+let unheard : u32 -> ending / alloc, fail oom :=
+  | number -> (
+    let digits := label.number number;
+    failed (joined (own "nothing listens on port ") (view digits) (own ""))
   )
 
 let table :
   ref (list process) -> ref (list (port, ask.answer)) ->
-    string / alloc, fail oom, io, process :=
+    line / alloc, fail oom, io, process :=
   | processes seen -> (
     let colors  := run.colors ();
     let columns := run.columns () |> option.or_value groups.widest;
@@ -183,6 +204,6 @@ let table :
 
 let details :
   ref (list port) -> ref (list process) -> ref (list (port, ask.answer)) ->
-    string / alloc, fail oom :=
-  | _ _ nil -> ""
+    line / alloc, fail oom :=
+  | _ _ nil -> paint.blank ()
   | others processes (cons ((p, answer), _)) -> detail.shown others processes p answer

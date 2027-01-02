@@ -23,7 +23,13 @@ let env.std.(
   process, terminal, text,
   terminal.(error, extent, input, output),
 )
-let env.(argv, argv.(existing), command, label, lsof)
+let env.(
+  argv,
+  argv.(existing),
+  command, label,
+  label.(joined, own, safe, safe_str, view),
+  lsof,
+)
 
 // All TCP sockets, and with them the working directory of each process. One start for
 // both takes less time than one after the other. The language makes lsof print a name
@@ -50,7 +56,7 @@ let family : () -> command / alloc, fail oom :=
 // What listens, what is connected and what runs, all from one moment, or what is wrong.
 let {pub} snapshot :
   () ->
-    result (list lsof.socket, list lsof.link, list command.process) string
+    result (list lsof.socket, list lsof.link, list command.process) safe
       / alloc, async, fail oom, fs.read, process, state :=
   | () -> (
     let first  := future (text_of_ps   ());
@@ -76,32 +82,44 @@ let on_disk : (() -> a / (existing, state, e)) -> a / (fs.read, state, e) :=
   | x -> x
 
 let text_of_ps :
-  () -> result argv.output string / alloc, async, fail oom, process, state :=
-  | () -> match text_of "ps" (family ()) with
+  () -> result argv.output safe / alloc, async, fail oom, process, state :=
+  | () -> match text_of (own "ps") (family ()) with
     | ok text   -> ok (argv.sealed text)
     | err cause -> err cause
 
-let text_of_lsof :
-  () -> result string string / alloc, async, fail oom, process, state :=
-  | () -> text_of "lsof" (files ())
+let text_of_lsof : () -> result string safe / alloc, async, fail oom, process, state :=
+  | () -> text_of (own "lsof") (files ())
 
 let text_of :
-  str -> command -> result string string / alloc, async, fail oom, process, state :=
+  safe_str -> command -> result string safe / alloc, async, fail oom, process, state :=
   | name start -> match process.output (with_error_taken start) with
     | ok ended  -> written name ended
-    | err cause -> err "${name} did not start: ${reason cause}"
+    | err cause -> (
+      let words := reason cause;
+      let why   := label.clean (string.view words);
+      err (joined name (own " did not start: ") (view why))
+    )
 
 // The output of a program that has ended, or why there is none. lsof ends with 1 also if
 // this Mac has no TCP socket, so only a larger number or an empty output is a failure.
 // Errors can name files, so only their first line is shown.
-let {pub} written : str -> finished -> result string string / alloc, fail oom, state :=
+let {pub} written :
+  safe_str -> finished -> result string safe / alloc, fail oom, state :=
   | _ ended when ended.status < 2 ∧ 0 < str.len (string.view ended.text) ->
     ok ended.text
   | name ended -> (
     let said := label.clean (first_line (string.view ended.error));
-    match string.view said with
-      | ""    -> err "${name} ended with ${ended.status} and did not say why"
-      | words -> err "${name} failed: ${words}"
+    match label.bare (view said) with
+      | "" -> err (silent name (u32 ended.status))
+      | _  -> err (joined name (own " failed: ") (view said))
+  )
+
+let silent : safe_str -> u32 -> safe / alloc, fail oom :=
+  | name status -> (
+    let digits := label.number status;
+    label.joined_four name (own " ended with ") (view digits) (
+      own " and did not say why"
+    )
   )
 
 let first_line : str -> str :=
