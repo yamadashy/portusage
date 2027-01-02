@@ -4,7 +4,7 @@
 let env.core.(
   effect.(fail),
   failure.(oom),
-  mem.(alloc),
+  mem.(alloc, ref),
   num.(u32),
   option.(none, option, some),
   proof.(refine),
@@ -53,59 +53,65 @@ let {pub} process := (
 let file := (
   | folder_file
   | net   family
-  | named (family, string)
+  | named (family, str)
   | other
 )
 
 // The sockets, the connections and the processes.
 let {pub} read : str -> (list socket, list link, list process) / alloc, fail oom :=
-  | output -> match text.lines step (other, nil, nil, nil) output with
-    | (_, sockets, links, processes) -> (sockets, links, processes)
+  | output -> each_line (str.len output) output other nil nil nil
 
-let step :
-  (file, list socket, list link, list process) -> str ->
-    (file, list socket, list link, list process) / alloc, fail oom :=
-  | (file, sockets, links, processes) line -> (
-    let n := text.byte_len line;
-    match (str.slice 0 1 line, str.slice 1 n line) with
-      | (ok letter, ok value) -> fact letter value file sockets links processes
-      | _                     -> (file, sockets, links, processes)
-  )
+// left counts bytes, of which each line takes one or more. It shows that the loop ends.
+let each_line :
+  u32 -> str -> file -> list socket -> list link -> list process ->
+    (list socket, list link, list process) / alloc, fail oom :=
+  | left output file sockets links processes -> match octets.cut "\n" output with
+    | some (line, rest) when 0 < left -> (
+      let (letter, value) := octets.parted 1 line;
+      match (letter, file) with
+        | ("T", named (family, place)) -> (
+          let (sockets, links) := traffic value family place sockets links (
+            ref processes
+          );
+          each_line (left - 1) rest file sockets links processes
+        )
+        | _ -> (
+          let processes := known_by letter value file processes;
+          each_line (left - 1) rest (file_by letter value file) sockets links processes
+        )
+    )
+    | _                               -> (sockets, links, processes)
 
-let fact :
-  str -> str -> file -> list socket -> list link -> list process ->
-    (file, list socket, list link, list process) / alloc, fail oom :=
-  | "p" digits _ sockets links processes -> (
-    let new := process (pid := number digits, name := "", folder := "");
-    (other, sockets, links, cons (new, processes))
-  )
-  | "f" "cwd" _ sockets links processes  -> (folder_file, sockets, links, processes)
-  | "f" _ _ sockets links processes      -> (other, sockets, links, processes)
-  | "t" "IPv4" _ sockets links processes -> (net v4, sockets, links, processes)
-  | "t" "IPv6" _ sockets links processes -> (net v6, sockets, links, processes)
-  | "c" name file sockets links (cons (p, rest)) -> (
-    let known := process (pid := p.pid, name := "${name}", folder := p.folder);
-    (file, sockets, links, cons (known, rest))
-  )
-  | "n" path folder_file sockets links (cons (p, rest)) -> (
-    let placed := process (pid := p.pid, name := p.name, folder := "${path}");
-    (other, sockets, links, cons (placed, rest))
-  )
-  | "n" place (net family) sockets links processes -> (
-    named (family, "${place}"),
-    sockets,
+// Which file the next lines are about.
+let file_by : str -> str -> file -> file :=
+  | "f" "cwd" _            -> folder_file
+  | "f" _ _                -> other
+  | "t" "IPv4" _           -> net v4
+  | "t" "IPv6" _           -> net v6
+  | "n" place (net family) -> named (family, place)
+  | _ _ file               -> file
+
+let known_by : str -> str -> file -> list process -> list process / alloc, fail oom :=
+  | "p" digits _ processes ->
+    cons (process (pid := number digits, name := "", folder := ""), processes)
+  | "c" name _ (cons (p, rest)) ->
+    cons (process (pid := p.pid, name := "${name}", folder := p.folder), rest)
+  | "n" path folder_file (cons (p, rest)) ->
+    cons (process (pid := p.pid, name := p.name, folder := "${path}"), rest)
+  | _ _ _ processes -> processes
+
+let traffic :
+  str -> family -> str -> list socket -> list link -> ref (list process) ->
+    (list socket, list link) / alloc, fail oom :=
+  | "ST=LISTEN" family place sockets links (cons (p, _)) -> (
+    listening family p.pid place sockets,
     links,
-    processes,
   )
-  | "T" "ST=LISTEN" (named (family, place)) sockets links (cons (p, rest)) -> (
-    let more := listening family p.pid (string.view place) sockets;
-    (other, more, links, cons (p, rest))
+  | "ST=ESTABLISHED" _ place sockets links (cons (p, _)) -> (
+    sockets,
+    connected p.pid place links,
   )
-  | "T" "ST=ESTABLISHED" (named (_, place)) sockets links (cons (p, rest)) -> (
-    let more := connected p.pid (string.view place) links;
-    (other, sockets, more, cons (p, rest))
-  )
-  | _ _ file sockets links processes -> (file, sockets, links, processes)
+  | _ _ _ sockets links _ -> (sockets, links)
 
 // A line that is no number stands for no process.
 let number : str -> u32 :=
@@ -136,7 +142,7 @@ let connected : u32 -> str -> list link -> list link / alloc, fail oom :=
       )
 
 let by_four : str -> string / alloc, fail oom :=
-  | place -> match text.drop_start "[::ffff:127.0.0.1]" place with
+  | place -> match octets.drop_start "[::ffff:127.0.0.1]" place with
     | some rest -> "127.0.0.1${rest}"
     | none      -> "${place}"
 
