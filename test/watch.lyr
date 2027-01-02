@@ -1,0 +1,363 @@
+// Tests what portusage watch says, look by look. No look here comes from this Mac, and no
+// time passes: a text has the ports of each look and what they answer.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(list, list.(cons, list, nil), num.u32, testing.(expect, it, suite), text)
+let env.(
+  ask, command,
+  label.(clean, copied, exact, nothing, own, view),
+  lsof.(port_in, tcp_port),
+  paint, ports,
+  ports.(port),
+  watch, wire,
+)
+
+let main :=
+  | () -> with suite
+    changes ()
+    crowds ()
+    restarts ()
+    moves ()
+    questions ()
+    colors ()
+
+let changes :=
+  | () -> (
+    with it "says what starts and what ends, and nothing of what was there"
+      expect (told false """
+        14:00 first 3000 docs /d/web.js 90 - page
+        14:02 new   3000 docs /d/web.js 92 - page; 3001 shop/fix-cart /f/web.js 1 codex page
+        14:03 same  3000 docs /d/web.js 94 - page; 3001 shop/fix-cart /f/web.js 3 codex page
+        14:08 new   3000 docs /d/web.js 96 - page
+        14:08 same  3000 docs /d/web.js 98 - page
+        14:09 same  3000 docs /d/web.js 99 - page
+        14:10 new   4000 docs /d/api.js 1 claude json
+
+        """) """
+        14:02  + 3001  shop/fix-cart  by Codex
+        14:09  - 3001  shop/fix-cart
+        14:10  + 4000  docs           by Claude
+
+        """;
+    with it "says when a server ends that was there before the watch"
+      expect (told false """
+        14:00 first 3000 docs /d/web.js 90 - page
+        14:01 new
+        14:01 same
+        14:02 same
+
+        """) "14:02  - 3000  docs\n";
+    with it "leaves out apps, but for those with a page"
+      expect (told false """
+        14:00 first 5000 .Mail - 90 app json
+        14:01 new   5000 .Mail - 92 app json; 5001 .Music - 1 app json; 5002 .Player - 1 app page
+        14:02 new
+        14:02 same
+        14:03 same
+
+        """) """
+        14:01  + 5002  Player
+        14:03  - 5002  Player
+
+        """;
+    with it "has the name of a server without a project, and room for a long one"
+      expect (told false """
+        14:00 first
+        14:01 new 3000 .search /s/index.js 1 codex page; 43001 portusage/new-lyren /p/web.js 1 claude page
+
+        """) """
+        14:01  + 3000  search         by Codex
+        14:01  + 43001  portusage/new-lyren  by Claude
+
+        """
+  )
+
+let crowds :=
+  | () -> with it "goes on when 600 servers come and go at once"
+    expect (number_of_lines (crowd 600)) "1200"
+
+let number_of_lines : string -> string / alloc, diverge, fail oom, state :=
+  | looks -> (
+    let lines := told false (string.view looks);
+    "${text.lines one_more 0 (string.view lines)}"
+  )
+
+let one_more : u32 -> str -> u32 :=
+  | n "" -> n
+  | n _  -> n + 1
+
+let restarts :=
+  | () -> (
+    with it "says nothing of a server that is back at its port within two looks"
+      expect (told false """
+        14:00 first 3000 docs /d/web.js 90 - page
+        14:01 new
+        14:01 same
+        14:02 new   3000 docs /d/web.js 1 - page
+        14:02 same  3000 docs /d/web.js 3 - page
+
+        """) "";
+    with it "says that one ends and starts if it is back later"
+      expect (told false """
+        14:00 first 3000 docs /d/web.js 90 - page
+        14:01 new
+        14:01 same
+        14:02 same
+        14:03 new   3000 docs /d/web.js 1 - page
+
+        """) """
+        14:02  - 3000  docs
+        14:03  + 3000  docs
+
+        """;
+    with it "says at once that another server has the port"
+      expect (told false """
+        14:00 first 3000 docs /d/web.js 90 - page
+        14:01 new   3000 shop /s/web.js 1 - page
+
+        """) """
+        14:01  - 3000  docs
+        14:01  + 3000  shop
+
+        """;
+    with it "waits for the name of a process that has started within the look"
+      expect (told false """
+        14:00 first 3000 docs /d/web.js 90 - page
+        14:01 new   3000 .unknown - 0 early page; 3001 .unknown - 0 early page
+        14:01 same  3000 docs /d/web.js 2 - page; 3001 shop /s/web.js 2 - page
+
+        """) "14:01  + 3001  shop\n"
+  )
+
+let moves :=
+  | () -> (
+    with it "says which port a script had before, once"
+      expect (told false """
+        14:00 first 3001 shop /s/web.js 90 - page
+        14:01 new   3002 shop /s/web.js 1 claude page
+        14:02 new   3002 shop /s/web.js 9 claude page; 3003 shop /s/api.js 1 - page
+        14:03 new
+        14:03 same
+        14:04 same
+        14:05 new   3001 shop /s/web.js 1 - page
+
+        """) """
+        14:01  - 3001  shop
+        14:01  + 3002  shop           by Claude  was 3001
+        14:02  + 3003  shop
+        14:04  - 3002  shop
+        14:04  - 3003  shop
+        14:05  + 3001  shop           was 3002
+
+        """;
+    with it "has no old port for a script that is back, or one of another project"
+      expect (told false """
+        14:00 first 3001 shop /s/web.js 90 - page; 3002 shop /s/web.js 90 - page; 3003 docs /s/web.js 90 - page
+        14:01 new
+        14:01 same
+        14:02 same
+        14:03 new   3001 shop /s/web.js 1 - page
+        14:04 new   3001 shop /s/web.js 3 - page; 3002 shop /s/web.js 1 - page
+        14:05 new   3001 shop /s/web.js 5 - page; 3002 shop /s/web.js 3 - page; 3004 farm /s/web.js 1 - page
+
+        """) """
+        14:02  - 3001  shop
+        14:02  - 3002  shop
+        14:02  - 3003  docs
+        14:03  + 3001  shop
+        14:04  + 3002  shop
+        14:05  + 3004  farm
+
+        """;
+    with it "does not take a second server of a script for the first one"
+      expect (told false """
+        14:00 first 3001 shop /s/web.js 90 - page; 3002 shop /s/web.js 90 - page
+        14:01 new   3001 shop /s/web.js 92 - page
+        14:01 same  3001 shop /s/web.js 94 - page
+        14:02 new   3001 shop /s/web.js 96 - page; 3002 shop /s/web.js 1 - page
+
+        """) ""
+  )
+
+let questions :=
+  | () -> (
+    with it "asks a server once, and once more if it has just started and says nothing"
+      expect (asked """
+        14:00 first 3000 docs /d/web.js 90 - page; 3005 docs /d/db.js 90 - silent
+        14:01 new   3000 docs /d/web.js 92 - page; 3005 docs /d/db.js 92 - silent; 3001 shop /s/web.js 1 - silent
+        14:01 same  3000 docs /d/web.js 94 - page; 3005 docs /d/db.js 94 - silent; 3001 shop /s/web.js 3 - page
+        14:02 same  3000 docs /d/web.js 96 - page; 3005 docs /d/db.js 96 - silent; 3001 shop /s/web.js 5 - page
+
+        """) "3000 3005, 3001, 3001, , "
+      expect (asked """
+        14:00 first
+        14:01 new   3001 shop /s/web.js 1 - silent; 5000 .Music - 1 app silent; 3002 shop /s/db.js 9 - silent
+        14:01 same  3001 shop /s/web.js 3 - silent; 5000 .Music - 3 app silent; 3002 shop /s/db.js 11 - silent
+        14:02 same  3001 shop /s/web.js 5 - silent; 5000 .Music - 5 app silent; 3002 shop /s/db.js 13 - silent
+
+        """) ", 3001 5000 3002, 3001 5000, , ";
+    with it "tells a server that says nothing with the second look"
+      expect (told false """
+        14:00 first
+        14:01 new   3001 shop /s/web.js 1 - silent
+        14:02 same  3001 shop /s/web.js 3 - silent
+        14:03 new
+
+        """) "14:02  + 3001  shop\n"
+  )
+
+let colors :=
+  | () -> with it "has a link for a page in a terminal"
+    expect (told true """
+      14:00 first 3001 shop /s/web.js 90 - page
+      14:01 new   3002 shop /s/web.js 1 claude page
+      14:02 new   3002 shop /s/web.js 9 claude page; 3003 shop /s/api.js 1 - json
+
+      """) raw """
+      ^[2m14:01^[0m  ^[2m-^[0m ^[2m3001^[0m  ^[2mshop^[0m
+      ^[2m14:01^[0m  + ^]8;;http://localhost:3002/^\^[4;34m3002^[0m^]8;;^\  shop           ^[33mby Claude^[0m  ^[2mwas 3001^[0m
+      ^[2m14:02^[0m  + 3003  shop
+
+      """
+
+// All lines of a watch. An escape is shown as ^.
+let told : bool -> str -> string / alloc, diverge, fail oom, state :=
+  | colors looks -> (
+    let (lines, _, _) := all_looks colors looks;
+    text.replace "\u{1b}" "^" (string.view lines)
+  )
+
+// A start without servers, a look with so many, and three without them.
+let crowd : u32 -> string / alloc, diverge, fail oom :=
+  | n -> "14:00 first\n14:01 new ${some_of n ""}\n14:02 new\n14:02 same\n14:02 same\n"
+
+let some_of : u32 -> string -> string / alloc, diverge, fail oom :=
+  | 0 so_far -> so_far
+  | n so_far -> some_of (n - 1) "${20000 + n} docs /d/web.js 1 - page; ${so_far}"
+
+// The ports that each look asks.
+let asked : str -> string / alloc, diverge, fail oom, state :=
+  | looks -> (
+    let (_, asked, _) := all_looks false looks;
+    asked
+  )
+
+let all_looks :
+  bool -> str -> (string, string, watch.state) / alloc, diverge, fail oom, state :=
+  | colors looks -> text.lines (looked colors) ("", "", watch.start ()) looks
+
+// What src/rounds.lyr does with a look.
+let looked :
+  bool -> (string, string, watch.state) -> str ->
+    (string, string, watch.state) / alloc, diverge, fail oom, state :=
+  | _ found "" -> found
+  | colors (lines, asked, s) line -> (
+    let (time, line) := word line;
+    let (kind, line) := word line;
+    let time    := clean time;
+    let all     := list.reverse (text.split "; " with_port nil line);
+    let s       := watch.after colors (view time) (ref all) s;
+    let new     := watch.new_in (ref s) all;
+    let numbers := list.look with_number "" (ref new);
+    let answers := list.reverse (list.look (with_answer line) nil (ref new));
+    let seen    := list.zip answers new;
+    let (quiet, fresh) := (text.equal kind "first", text.equal kind "new");
+    let s     := list.look (watch.came quiet fresh colors (view time)) s (ref seen);
+    let lines := "${lines}${paint.text_of (watch.lines (ref s))}";
+    (lines, "${asked}${numbers}, ", s)
+  )
+
+// A port is a number, the project or the name behind a point, the script or -, the age,
+// who has started it, and what it answers.
+let with_port : list port -> str -> list port / alloc, diverge, fail oom, state :=
+  | so_far ""    -> so_far
+  | so_far words -> (
+    let (number, words) := word words;
+    let (owner, words) := word words;
+    let (file, words) := word words;
+    let (age, words) := word words;
+    let (by, _) := word words;
+    match port_in number with
+      | none   -> so_far
+      | some n -> cons (port_of n owner file (read age) by, so_far)
+  )
+
+let port_of : tcp_port -> str -> str -> u32 -> str -> port / alloc, fail oom, state :=
+  | number owner file age by -> (
+    let (name, project) := match text.drop_start "." owner with
+      | some app -> (app, "")
+      | none     -> ("web", owner);
+    port (
+      number := number,
+      pid    := number,
+      parent := 1,
+      others := nil,
+      what   := clean name,
+      name   := clean name,
+      script := nothing (),
+      file   := match file with
+        | "-" -> ""
+        | _   -> "${file}",
+      called  := nothing (),
+      project := clean project,
+      branch  := nothing (),
+      network := false,
+      age     := age,
+      started := match by with
+        | "early" -> nothing ()
+        | _       -> exact "Fri Jan  1 21:00:00 2027",
+      users   := nothing (),
+      callers := nil,
+      places  := nothing (),
+      way     := some wire.four,
+      agent   := match by with
+        | "claude" -> command.claude
+        | "codex"  -> command.codex
+        | "-"      -> command.nobody
+        | _        -> command.no_server,
+    )
+  )
+
+let with_number : string -> ref port -> string / alloc, fail oom :=
+  | "" p     -> "${p.number}"
+  | so_far p -> "${so_far} ${p.number}"
+
+let with_answer :
+  str -> list ask.answer -> ref port -> list ask.answer / alloc, diverge, fail oom :=
+  | line so_far p -> (
+    let number := "${p.number} ";
+    let answer := match text.cut (string.view number) line with
+      | none -> ""
+      | some (_, rest) -> match text.cut ";" rest with
+        | some (words, _) -> last_word words
+        | none            -> last_word rest;
+    cons (answer_of answer, so_far)
+  )
+
+let answer_of : str -> ask.answer / alloc, fail oom :=
+  | "page"   -> ask.paged (copied (own "Garden plan"))
+  | "silent" -> ask.without (own "no answer") (own "")
+  | _        -> ask.without (own "no page (JSON)") (own "http")
+
+let word : str -> (str, str) :=
+  | line -> match text.cut " " line with
+    | some (first, rest) -> (first, text.trim_start rest)
+    | none               -> (line, "")
+
+let last_word : str -> str / diverge :=
+  | line -> match text.cut " " line with
+    | some (_, rest) -> last_word rest
+    | none           -> line
+
+let read : str -> u32 :=
+  | digits -> match u32.parse digits with
+    | ok n  -> n
+    | err _ -> 0
