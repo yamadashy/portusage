@@ -81,23 +81,42 @@ let {pub} next : bool -> style -> safe_str -> line -> line / alloc, fail oom :=
     word colors style column bare so_far
   )
 
+// The same with two blanks before it, for a column that a long word can reach.
+let {pub} beside : bool -> style -> u32 -> safe_str -> line -> line / alloc, fail oom :=
+  | colors style column bare so_far ->
+    word colors style (u32.greatest column (so_far.at + 2)) bare so_far
+
 // The address of a page on this Mac.
 let {pub} local : bool -> u32 -> u32 -> line -> line / alloc, fail oom :=
   | colors column port so_far -> (
     let url := "http://localhost:${port}";
-    linked colors column (string.view url) so_far
+    linked colors column (string.view url) (string.view url) so_far
+  )
+
+// The number of a port alone, which is a link too if there is a page.
+let {pub} port :
+  bool -> style -> bool -> u32 -> u32 -> line -> line / alloc, fail oom :=
+  | colors style page column number so_far -> (
+    let digits := label.number number;
+    match page with
+      | false -> word colors style column (label.view digits) so_far
+      | true  -> (
+        let url := "http://localhost:${number}";
+        linked colors column (string.view url) (label.bare (label.view digits)) so_far
+      )
   )
 
 let {pub} address : bool -> u32 -> safe_str -> line -> line / alloc, fail oom :=
-  | colors column url so_far -> linked colors column (label.bare url) so_far
+  | colors column url so_far ->
+    linked colors column (label.bare url) (label.bare url) so_far
 
-// An address, and a link to its page. No part of it comes from the page.
-let linked : bool -> u32 -> str -> line -> line / alloc, fail oom :=
-  | colors column bare so_far -> (
+// A word that is a link to an address. No part of it comes from the page.
+let linked : bool -> u32 -> str -> str -> line -> line / alloc, fail oom :=
+  | colors column url bare so_far -> (
     let word  := styled colors web bare;
     let whole := match colors with
       | false -> word
-      | true  -> "\u{1b}]8;;${bare}/\u{1b}\\${word}\u{1b}]8;;\u{1b}\\";
+      | true  -> "\u{1b}]8;;${url}/\u{1b}\\${word}\u{1b}]8;;\u{1b}\\";
     put column bare whole so_far
   )
 

@@ -7,6 +7,7 @@ let env.core.(
   mem.(alloc, ref),
   num.(u32),
   option.(none, some),
+  result.(err, ok),
   text.(str, string),
 )
 let env.std.(fs.path, list, list.(cons, list, nil), text)
@@ -188,3 +189,17 @@ let telling : u32 -> str -> str :=
 
 let is_passed : str -> bool :=
   | word -> among " " ". .. src dist bin .bin lib build out node_modules" word
+
+// The time of a look, as 14:02. The program that has started last has started just now,
+// since ps is in its own list.
+let {pub} time_in : ref (list process) -> safe / alloc, fail oom, state :=
+  | processes ->
+    match str.slice 11 16 (label.bare (newest (own "") 1000000000 processes)) with
+      | ok time -> label.clean time
+      | err _   -> label.nothing ()
+
+let newest : safe_str -> u32 -> ref (list process) -> safe_str :=
+  | found _ nil -> found
+  | found age (cons (p, rest)) -> match p.age < age with
+    | true  -> newest (view p.started) p.age rest
+    | false -> newest found age rest

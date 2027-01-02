@@ -8,7 +8,7 @@ let env.core.(
   effect.(fail, state),
   failure.(oom),
   mem.(alloc, ref),
-  num.(u32),
+  num.(i64, u32),
   option.(none, option, some),
   result.(err, ok, result),
   task.(async, future, join, race),
@@ -86,6 +86,21 @@ let text_of_lsof : () -> result string safe / alloc, async, fail oom, process, s
     text_of (own "lsof") (spelled 9 line)
   )
 
+// Only what listens, as a text that changes with each port that opens or closes, after a
+// pause of so many milliseconds. It is "" if nothing listens or if lsof has failed. -b
+// leaves out what takes the most time, and nothing here needs it.
+let {pub} listeners_after : i64 -> string / alloc, async, fail oom, process, state :=
+  | ms -> (
+    process.sleep (time.duration (nanoseconds := ms * 1000000,));
+    or_empty (
+      text_of (own "lsof") (spelled 9 "/usr/sbin/lsof -wbnP -iTCP -sTCP:LISTEN -Fpn")
+    )
+  )
+
+let or_empty : result string safe -> string :=
+  | ok text -> text
+  | err _   -> ""
+
 let text_of :
   safe_str -> command -> result string safe / alloc, async, fail oom, process, state :=
   | name start -> match process.output (with_error_taken start) with
@@ -133,9 +148,7 @@ let onward :
   u32 -> string -> result string safe ->
     heard / alloc, async, fail oom, process, state :=
   | left cards answer -> (
-    let said := match answer with
-      | ok text -> text
-      | err _   -> "";
+    let said := or_empty answer;
     match str.len (string.view said) with
       | _ when left = 4 ∧ str.len (lan.tail_in (string.view said)) = 0 ->
         heard (cards := said, served := "")
@@ -184,6 +197,10 @@ let {pub} colors : () -> bool / io, process :=
   | () -> match variable "NO_COLOR" with
     | ok (some value) when 0 < str.len (string.view value) -> false
     | _ -> terminal.is_terminal output
+
+// Whether somebody sees the errors.
+let {pub} has_reader : () -> bool / io :=
+  | () -> terminal.is_terminal error
 
 // The folder of the user, or "".
 let {pub} home : () -> string / process :=
