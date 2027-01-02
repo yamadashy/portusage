@@ -299,15 +299,20 @@ let same_moment : ref port -> safe -> ref port -> safe / alloc, fail oom :=
   )
   | _ so_far _ -> so_far
 
-// The names of the parents, the nearest first, up to an app. The number ends a circle,
-// which one snapshot cannot have.
+// The names of the parents, the nearest first, up to an app, each once. A shell on the way
+// says nothing of who has started a server. The number ends a circle, which one snapshot
+// cannot have.
 let chain : u32 -> ref (list process) -> safe -> u32 -> safe / alloc, fail oom :=
   | 0 _ so_far _ -> so_far
   | left processes so_far pid when 1 < pid -> (
     match ports.find pid processes with
       | none   -> so_far
       | some p -> (
-        let more := words.listed (view so_far) (view p.what);
+        let more := match octets.among " " "sh bash zsh fish dash login" (
+          bare (view p.what)
+        ) with
+          | true  -> so_far
+          | false -> ports.with_name (view p.what) so_far;
         match p.app with
           | true  -> more
           | false -> chain (left - 1) processes more p.parent
