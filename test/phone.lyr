@@ -106,18 +106,121 @@ let full : str := """
 
   """
 
+// A longer address, and one that takes the largest code.
+let wider : str := """
+  #######...#....#.####.#######
+  #.....#.###..#.#..#.#.#.....#
+  #.###.#.#.....#..###..#.###.#
+  #.###.#..#..##.#..###.#.###.#
+  #.###.#.###.#.#####...#.###.#
+  #.....#.#.#.#..#.####.#.....#
+  #######.#.#.#.#.#.#.#.#######
+  ........#.##.#.#.#..#........
+  ##.#..##...##.#.....#.###.##.
+  ..###...##.###..##..###..#..#
+  ...####.#..####.#..###...###.
+  ######.#.#####..#.#....##.##.
+  #..##.###.##..####.####..#.##
+  ##.###.....#.##..###...#.....
+  #..##.#.####.##.##..#....####
+  .#.###....##....##.###.#.#.#.
+  .##...#..##.##.#.#####.....#.
+  ..#.........###.###..###.#..#
+  #.#..###.####.#..##.#.###..##
+  ..#....##.#.#.#..#..#.##...##
+  #...####..#....##.#######.#..
+  ........#.##..#...###...#.###
+  #######.#.......#.#.#.#.#..#.
+  #.....#..##...#.....#...###..
+  #.###.#...#.#....##.#####..##
+  #.###.#.#####...###...######.
+  #.###.#...#.#...##......###.#
+  #.....#.#...######..#.#....#.
+  #######.####.##.###.##.#.#.#.
+
+  """
+
+let widest : str := """
+  #######..#..####.###.####.#######
+  #.....#.#..######.#..#.##.#.....#
+  #.###.#.#####.#..####...#.#.###.#
+  #.###.#..###..###.#...###.#.###.#
+  #.###.#.#....####.#.##.#..#.###.#
+  #.....#.##.#.#.##.##.##.#.#.....#
+  #######.#.#.#.#.#.#.#.#.#.#######
+  ........##..#....###.#.#.........
+  ##.#..##..#..####...##..#.###.##.
+  #####.....##.#...##.##..###..#..#
+  #...#.#####..##.#..##...#..#.#..#
+  .##.....#....#.....#.##..#..#..##
+  ....###.#...##...##..#.####..#..#
+  ####.#....#####...#####.#.#######
+  .###..#####.#.....#..####..#.#.#.
+  ...##..###..######..#####....#.#.
+  ..#.#.#.#.##.##..##.##....#.#...#
+  .#.##..####...#.###.#..###...##..
+  ......##.#...#..#.#..#...#...#.##
+  ##.......#.#.#.#.#..######...#...
+  ..##.##.#..##.#...#..#..##...#.#.
+  ..##.#.###.###..###.##...##...#.#
+  ###...##...####.#..##.#.#.####..#
+  .#.#...###.###..#..#.####.#.##.##
+  #..#.###...#..########..#####....
+  ........#.##.##..####..##...##..#
+  #######.#.##.##.##....#.#.#.#.##.
+  #.....#....#....##.#.#..#...##..#
+  #.###.#..#..##.#.###.##.#####....
+  #.###.#.###.###.#.#..#.########..
+  #.###.#..#.##.#..##...##...####.#
+  #.....#.#.#.#.#..##.##.######....
+  #######.#.#....##.##.#..##.#.#.#.
+
+  """
+
 let codes :=
   | () -> (
     with it "draws the code of an address"
       expect (drawn "http://192.0.2.7:3001") "${usual}"
       expect (drawn "https://255.255.255.255:65535") "${longest}";
-    with it "takes 32 bytes and not one more"
-      expect (drawn "https://a-longer-name.local:3000")  "${full}"
-      expect (drawn "https://a-longer-name.local:30000") "none"
-      expect (drawn "http://庭庭庭庭庭庭庭庭庭")         "none";
+    with it "draws the code of a longer address"
+      expect (drawn "https://mac.example.ts.net:8443/notes") "${wider}"
+      expect (
+        drawn "https://a-long-name-of-this-mac.example.ts.net:8443/notes/today"
+      ) "${widest}";
+    with it "takes the smallest of three sizes, for 32, 53 and 78 bytes"
+      expect (drawn "https://a-longer-name.local:3000") "${full}"
+      expect (sizes_from 31 34) "33 33 37 37 "
+      expect (sizes_from 52 55) "37 37 41 41 "
+      expect (sizes_from 77 80) "41 41 none none "
+      expect (wide_of "http://庭庭庭庭庭庭庭庭庭") "37";
     with it "keeps four light squares on each side"
-      expect (edge 0 "") "no dark ones"
+      expect (edge "x" 0 "") "no dark ones"
+      expect (edge "https://mac.example.ts.net:8443/notes" 0 "") "no dark ones"
+      expect (
+        edge "https://a-long-name-of-this-mac.example.ts.net:8443/notes/today" 0 ""
+      ) "no dark ones"
   )
+
+// How wide the codes of texts from one length to another are.
+let sizes_from : u32 -> u32 -> string / alloc, fail oom :=
+  | from to -> sizes_in from (to + 1 - from) ""
+
+let sizes_in : u32 -> u32 -> string -> string / alloc, fail oom :=
+  | _ 0 so_far    -> so_far
+  | n left so_far -> (
+    let words := letters n "";
+    let size  := wide_of (string.view words);
+    sizes_in (n + 1) (left - 1) "${so_far}${size} "
+  )
+
+let letters : u32 -> string -> string / alloc, fail oom :=
+  | 0 so_far    -> so_far
+  | left so_far -> letters (left - 1) "${so_far}a"
+
+let wide_of : str -> string / alloc, fail oom :=
+  | words -> match qr.of_text words with
+    | none   -> "none"
+    | some c -> "${qr.wide c}"
 
 // The squares without those around them.
 let drawn : str -> string / alloc, fail oom :=
@@ -126,31 +229,31 @@ let drawn : str -> string / alloc, fail oom :=
     | some c -> rows c 4 ""
 
 let rows : qr.code -> u32 -> string -> string / alloc, fail oom :=
-  | c y so_far when y < 29 -> rows c (y + 1) (row c y 4 so_far)
-  | _ _ so_far             -> so_far
+  | c y so_far when y < 37 ∧ y + 4 < qr.wide c -> rows c (y + 1) (row c y 4 so_far)
+  | _ _ so_far -> so_far
 
 let row : qr.code -> u32 -> u32 -> string -> string / alloc, fail oom :=
-  | c y x so_far when x < 29 -> match qr.is_dark c x y with
+  | c y x so_far when x < 37 ∧ x + 4 < qr.wide c -> match qr.is_dark c x y with
     | true  -> row c y (x + 1) "${so_far}#"
     | false -> row c y (x + 1) "${so_far}."
   | _ _ _ so_far -> "${so_far}\n"
 
 // The dark squares of the four lines on each side of a code.
-let edge : u32 -> string -> string / alloc, fail oom :=
-  | n so_far when n < 132 -> match qr.of_text "x" with
+let edge : str -> u32 -> string -> string / alloc, fail oom :=
+  | words n so_far when n < 164 -> match qr.of_text words with
     | none   -> "no code"
     | some c -> match around c (n >> 2) (n & 3) with
-      | true  -> edge (n + 1) "${so_far}${n} "
-      | false -> edge (n + 1) so_far
-  | _ ""     -> "no dark ones"
-  | _ so_far -> so_far
+      | true  -> edge words (n + 1) "${so_far}${n} "
+      | false -> edge words (n + 1) so_far
+  | _ _ ""     -> "no dark ones"
+  | _ _ so_far -> so_far
 
 let around :=
   | (c : qr.code) (along across : u32) ->
     qr.is_dark c along across
       ∨ qr.is_dark c across along
-      ∨ qr.is_dark c along (32 - across)
-      ∨ qr.is_dark c (32 - across) along
+      ∨ qr.is_dark c along (qr.wide c - 1 - across)
+      ∨ qr.is_dark c (qr.wide c - 1 - across) along
 
 // What ifconfig says of a card that is off, one without a network, a bridge, and one in a
 // network, each in its own order.

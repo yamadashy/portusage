@@ -1,6 +1,6 @@
-// The squares of a QR code for a short text. There is one kind: 25 squares wide, which
-// holds 32 bytes, with the least repair, L, and mask 7. The numbers are those of ISO/IEC
-// 18004. Nothing here has an effect, not even on the memory.
+// The squares of a QR code for a short text. There are three sizes: 25, 29 and 33 squares
+// wide, which hold 32, 53 and 78 bytes, each with the least repair, L, and mask 7. The
+// numbers are those of ISO/IEC 18004. Nothing here has an effect, not even on the memory.
 let env.core.(
   arith.(div, mod),
   array.(slice),
@@ -12,23 +12,27 @@ let env.core.(
   universe.(type),
 )
 
-// A text that fits, and the ten bytes that repair it.
+// A text that fits, the size from 0 to 2, and up to 20 bytes that repair it, the last four
+// of them in more.
 let {pub} code : type := (
   words  : str,
+  size   : u32,
   repair : u128,
+  more   : u32,
 )
 
-// Where a square is, from the left or from the top.
-let place := refine u32 (| n -> n < 25)
-
 let {pub} of_text : str -> option code :=
-  | words when str.len words < 33 -> (
-    let repair := repaired (str.bytes words) 0 0;
-    some (code (words := words, repair := repair))
+  | words when str.len words < 79 -> (
+    let size := match str.len words with
+      | n when n < 33 -> 0
+      | n when n < 54 -> 1
+      | _             -> 2;
+    let (repair, more) := repaired size (str.bytes words) 0 0 0;
+    some (code (words := words, size := size, repair := repair, more := more))
   )
   | _                             -> none
 
-// What is the same in every code: # is dark, . is light, and - has a bit of the text.
+// What is the same in every code of the smallest size: # is dark, . is light, and - has a bit of the text.
 let form : str := """
   #######..--------.#######
   #.....#.#--------.#.....#
@@ -61,21 +65,32 @@ let byte : bytes -> u32 -> u32 :=
   | data at when at < slice.len data -> u32 data[at]
   | _ _ -> 0
 
-// The same with the four light squares on each side that readers ask for, so x and y go
-// up to 32.
+// How many squares a code has on each side, with the four light ones there that readers ask
+// for.
+let {pub} wide : code -> u32 :=
+  | c -> 33 + c.size * 4
+
 let {pub} is_dark : code -> u32 -> u32 -> bool :=
-  | c x y when x - 4 < 25 ∧ y - 4 < 25 -> within c (x - 4) (y - 4)
+  | c x y when 3 < x ∧ x + 4 < wide c ∧ 3 < y ∧ y + 4 < wide c -> (
+    let at := (y - 4) * 64 + x - 4;
+    match mark c.size at with
+      | 35 -> true
+      | 46 -> false
+      | _  -> decide_bool (bit c (bits_before c.size at 0 0) = masked (x - 4) (y - 4))
+  )
   | _ _ _ -> false
 
-let within : code -> place -> place -> bool :=
-  | c x y -> match mark (y * 26 + x) with
-    | 35 -> true
-    | 46 -> false
-    | _  -> decide_bool (bit c (bits_before (y * 26 + x) 0 0) = masked x y)
-
 // What stands in the form, whose lines end with a line break each.
-let mark : u32 -> u32 :=
-  | at -> byte (str.bytes form) at
+let mark : u32 -> u32 -> u32 :=
+  | size at ->
+    byte (str.bytes form) (folded size (at >> 6) * 26 + folded size (at & 63))
+
+// Where a place of a larger code is in the smallest one. The middle of each repeats itself
+// after four squares at most, and both ends are the same.
+let folded : u32 -> u32 -> u32 :=
+  | 0 n             -> n
+  | _ n when n < 13 -> n
+  | size n          -> folded (size - 1) (n - 4)
 
 // 1 for a square that the mask leaves as it is, and 0 for one that it turns.
 let masked : u32 -> u32 -> u32 :=
@@ -83,37 +98,45 @@ let masked : u32 -> u32 -> u32 :=
 
 // How many bits come before a square. They go up and down through the code in columns of
 // two squares, from the right to the left.
-let bits_before : u32 -> u32 -> u32 -> u32 :=
-  | square step so_far when step < 600 -> match spot step with
+let bits_before : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | size square step so_far when step < 1056 -> match spot (25 + size * 4) step with
     | at when at = square -> so_far
-    | at -> match mark at with
-      | 45 -> bits_before square (step + 1) (so_far + 1)
-      | _  -> bits_before square (step + 1) so_far
-  | _ _ so_far -> so_far
+    | at -> match mark size at with
+      | 45 -> bits_before size square (step + 1) (so_far + 1)
+      | _  -> bits_before size square (step + 1) so_far
+  | _ _ _ so_far -> so_far
 
-// The square of a step. The column 6 has no bits, so those to the left of it move by one.
-let spot : u32 -> u32 :=
-  | step -> (
-    let pair := div step 50;
-    let down := div (step - pair * 50) 2;
+// The square of a step in a code that is so wide. The column 6 has no bits, so those to the
+// left of it move by one.
+let spot : u32 -> u32 -> u32 :=
+  | side step when 0 < side * 2 -> (
+    let pair := div step (side * 2);
+    let down := div (step - pair * side * 2) 2;
     let y    := match pair & 1 with
-      | 0 -> 24 - down
+      | 0 -> side - 1 - down
       | _ -> down;
-    match 24 - pair * 2 - (step & 1) with
-      | x when 6 < x -> y * 26 + x
-      | x            -> y * 26 + x - 1
+    match side - 1 - pair * 2 - (step & 1) with
+      | x when 6 < x -> y * 64 + x
+      | x            -> y * 64 + x - 1
   )
+  | _ _ -> 0
 
 // The last 7 bits stand for nothing.
 let bit : code -> u32 -> u32 :=
   | c at -> (word c (at >> 3) >> (7 - (at & 7))) & 1
 
 let word : code -> u32 -> u32 :=
-  | c at when at < 34 -> told (str.bytes c.words) at
-  | c at when at < 44 -> u32 ((c.repair >> ((43 - at) * 8)) & 255)
-  | _ _               -> 0
+  | c at when at < room c.size -> told (str.bytes c.words) at
+  | c at -> match at - room c.size with
+    | n when n < 16 -> u32 ((c.repair >> ((15 - n) * 8)) & 255)
+    | n when n < 20 -> (c.more >> ((19 - n) * 8)) & 255
+    | _             -> 0
 
-// One of the 34 bytes of the text: 4 for bytes and their number come first. 4 takes only
+// How many bytes stand before those that repair them: 34, 55 or 80.
+let room : u32 -> u32 :=
+  | size -> 34 + size * (19 + size * 2)
+
+// One of these bytes: 4 for bytes and their number come first. 4 takes only
 // half a byte, so all others lie across two. Behind the text 236 and 17 take turns.
 let told : bytes -> u32 -> u32 :=
   | data at when at < slice.len data + 2 -> (
@@ -127,28 +150,38 @@ let raw : bytes -> u32 -> u32 :=
   | data 1 -> slice.len data
   | data n -> byte data (n - 2)
 
-// The rest of a division by a polynomial, whose ten numbers stand in one.
-let divisor : u128 := 0xd8c29f6fc75e5f719dc1
-
-let repaired : bytes -> u32 -> u128 -> u128 :=
-  | data at rest when at < 34 -> (
-    let first := u32 ((rest >> 72) & 255) ^ told data at;
-    repaired data (at + 1) (((rest & 0xffffffffffffffffff) << 8) ^ times first 8 0)
+// The rest of a division by a polynomial of 10, 15 or 20 numbers of a byte. The first 16 of
+// them stand in one, and the others at the start of a second one.
+let repaired : u32 -> bytes -> u32 -> u128 -> u128 -> (u128, u32) :=
+  | size data at front later when at < 80 ∧ at < room size -> (
+    let first := u32 (front >> 120) ^ told data at;
+    let (one, two) : (u128, u128) := match size with
+      | 0 -> (0xd8c29f6fc75e5f719dc1000000000000, 0)
+      | 1 -> (0x1dc46fa3704a0a69698b849720861a00, 0)
+      | _ -> (0x98b9f0056f6306dc70964524bb16e4c6, 0x7979a5ae000000000000000000000000);
+    repaired size data (at + 1) (
+      next one first front ^ (later >> 120)
+    ) (next two first later)
   )
-  | _ _ rest -> rest
+  | _ _ _ front later -> (front, u32 (later >> 96))
 
-// The divisor times a byte, where a sum is an exclusive or. left counts its bits, and the
+// The numbers move by one place, and those of the polynomial come in so many times.
+let next : u128 -> u32 -> u128 -> u128 :=
+  | all first so_far -> (so_far << 8) ^ times all first 8 0
+
+// These numbers times a byte, where a sum is an exclusive or. left counts its bits, and the
 // next one is always that of 128.
-let times : u32 -> u32 -> u128 -> u128 :=
-  | _ 0 so_far    -> so_far
-  | n left so_far -> (
+let times : u128 -> u32 -> u32 -> u128 -> u128 :=
+  | _ _ 0 so_far -> so_far
+  | all n left so_far -> (
     let twice := doubled so_far;
     match n & 128 with
-      | 0 -> times (n << 1) (left - 1) twice
-      | _ -> times (n << 1) (left - 1) (twice ^ divisor)
+      | 0 -> times all (n << 1) (left - 1) twice
+      | _ -> times all (n << 1) (left - 1) (twice ^ all)
   )
 
-// Each of the ten numbers twice. One that gets too large for a byte is taken modulo 285.
+// Each of the numbers twice. One that gets too large for a byte is taken modulo 285.
 let doubled : u128 -> u128 :=
   | n ->
-    ((n & 0x7f7f7f7f7f7f7f7f7f7f) << 1) ^ (((n >> 7) & 0x01010101010101010101) * 29)
+    ((n & 0x7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f7f) << 1)
+      ^ (((n >> 7) & 0x01010101010101010101010101010101) * 29)
