@@ -58,8 +58,17 @@ let {pub} known :
     sockets
       |> list.fold sorted nil
       |> list.fold gathered nil
-      |> list.reverse
-      |> list.map (described links processes)
+      |> all_described links processes nil
+
+// The last port comes first here, so the first one is in front at the end.
+let all_described :
+  ref (list link) -> ref (list process) -> list port -> list bundle ->
+    list port / alloc, fail oom, fs.read, state :=
+  | _ _ so_far nil -> so_far
+  | links processes so_far (cons (b, rest)) -> (
+    let p := described links processes b;
+    all_described links processes (cons (p, so_far)) rest
+  )
 
 // Each socket goes behind all that come before it or are its equals, by port and process.
 // A sort of the library takes as much code as a whole view of this program.
@@ -350,7 +359,7 @@ let host_of : str -> str :=
 // Whether an address belongs to this computer alone.
 let loops : str -> bool :=
   | "[::1]" -> true
-  | host    -> text.starts "127." host
+  | host    -> octets.starts "127." host
 
 let beyond : ref socket -> bool :=
   | s -> ¬(loops (string.view s.host))

@@ -204,7 +204,7 @@ let told :
   | none _ nil _          -> nowhere ()
   | (some number) _ nil _ -> unheard number
   | wanted l answers reach -> (
-    let seen  := list.zip answers l.ports;
+    let seen  := asking.paired l.ports answers;
     let lines := match wanted with
       | none   -> table (ref l.processes) (ref seen)
       | some _ -> details reach (ref l.others) (ref l.processes) (ref seen);

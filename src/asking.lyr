@@ -67,3 +67,14 @@ let done :
     step -> answer / alloc, async, diverge, fail oom, state, e :=
   | _ (is_known known)      -> known
   | page (asks (way, port)) -> page way port
+
+// Each port with its answer.
+let {pub} paired : list port -> list answer -> list (port, answer) / alloc, fail oom :=
+  | known answers -> in_pairs nil (list.reverse known) (list.reverse answers)
+
+let in_pairs :
+  list (port, answer) -> list port -> list answer ->
+    list (port, answer) / alloc, fail oom :=
+  | so_far (cons (p, rest)) (cons (a, more)) ->
+    in_pairs (cons ((p, a), so_far)) rest more
+  | so_far _ _ -> so_far
