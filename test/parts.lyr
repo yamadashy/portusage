@@ -1,5 +1,5 @@
-// Tests the parts that read: the answer of a server, the title of a page, what lsof and
-// ps print, and the file of answers. Nothing here starts a program or asks a port.
+// Tests the parts that read: the answer of a server, the title of a page, and what lsof
+// and ps print. Nothing here starts a program or asks a port.
 let env.core.(
   bool.(bool, false, true),
   effect.(diverge, fail, state),
@@ -18,11 +18,11 @@ let env.std.(
   text,
 )
 let env.(
-  ask, argv, command,
+  argv, command,
   argv.(existing),
   label,
-  label.(bare, copied, nothing, own, safe, view),
-  lsof, memory, ports, reply, run, title, words,
+  label.(bare, own, safe, view),
+  lsof, ports, reply, run, title, wire, words,
 )
 
 let main :=
@@ -37,7 +37,7 @@ let main :=
     processes ()
     commands ()
     agents ()
-    remembered ()
+    shared ()
     ages ()
 
 // From here on: pages.
@@ -263,8 +263,37 @@ let sockets :=
     with it "reads the folders of lsof"
       expect (
         list.look with_folder "" (ref known)
-      ) "502 Python /code/庭 plan\n501 node /code/shop\n"
+      ) "502 Python /code/庭 plan\n501 node /code/shop\n";
+    with it "leaves out what is no port"
+      expect (numbers "1"    "65535")      "65535 1 "
+      expect (numbers "0"    "65536")      ""
+      expect (numbers "*"    "http")       ""
+      expect (numbers ""     "-1")         ""
+      expect (numbers "3000" "4294970296") "3000 "
   )
+
+// The ports of a process that listens at these two places.
+let numbers : str -> str -> string / alloc, diverge, fail oom, state :=
+  | one two -> (
+    let output := """
+      p501
+      cnode
+      f3
+      tIPv4
+      n*:${one}
+      TST=LISTEN
+      f4
+      tIPv4
+      n*:${two}
+      TST=LISTEN
+
+      """;
+    let (open, _, _) := lsof.read (string.view output);
+    list.look with_number "" (ref open)
+  )
+
+let with_number : string -> ref lsof.socket -> string / alloc, fail oom :=
+  | so_far s -> "${so_far}${s.port} "
 
 let with_socket : string -> ref lsof.socket -> string / alloc, fail oom :=
   | so_far s -> (
@@ -464,85 +493,50 @@ let started_by : str -> string / alloc, diverge, fail oom, fs.read, state :=
 let with_agent : string -> ref ports.port -> string / alloc, fail oom :=
   | so_far p -> "${so_far}${bare (command.by p.agent)}"
 
-// From here on: the file of answers.
+// Two programs can have one port, each at an address of its own.
+let shared :=
+  | () -> with it "shows two programs at one port as one, and asks the one of IPv4"
+    expect (
+      both "127.0.0.1" "[::1]"
+    ) "3000 501 web.js, Python [::1]:3000, 127.0.0.1:3000 4\n"
 
-let start : str := "Fri Jan  1 21:00:00 2027"
+// The older program listens at one of these addresses, and the other program at two.
+let both : str -> str -> string / alloc, diverge, fail oom, fs.read, state :=
+  | one two -> (
+    let output := """
+      p501
+      cnode
+      fcwd
+      n/code
+      f3
+      tIPv4
+      n${one}:3000
+      TST=LISTEN
+      p502
+      cPython
+      f3
+      tIPv6
+      n${two}:3000
+      TST=LISTEN
 
-let remembered :=
-  | () -> (
-    with it "keeps a page at once"
-      expect (
-        kept 1 (ask.paged (copied (own "Garden plan")))
-      ) "3000\t501\tFri Jan  1 21:00:00 2027\tpage\tGarden plan\n";
-    with it "keeps another answer from 30 seconds on"
-      expect (kept 29 (ask.without (own "no page (404)") (own "http"))) ""
-      expect (
-        kept 30 (ask.without (own "no page (404)") (own "http"))
-      ) "3000\t501\tFri Jan  1 21:00:00 2027\tno page (404)\t\n";
-    with it "knows the answer of the same process"
-      expect (recalled "3000\t501\t${start}\tpage\tGarden plan\n") "page Garden plan"
-      expect (
-        recalled "3000\t501\t${start}\tpage\tGarden plan\tmore\n"
-      ) "page Garden plan"
-      expect (recalled "3000\t501\t${start}\tno page (404)\t\n") "no page (404)"
-      expect (
-        recalled "x\ty\n\n3000\t501\t${start}\tpage\tGarden plan\n"
-      ) "page Garden plan"
-      expect (recalled "3000\t501\t${start}\tpage\ta\u{1b}]0;x\u{7}b\n") "page ab";
-    with it "asks again after a new start or for a line that is not whole"
-      expect (recalled "3000\t502\t${start}\tpage\tGarden plan\n")       "asks"
-      expect (recalled "3001\t501\t${start}\tpage\tGarden plan\n")       "asks"
-      expect (recalled "3000\t501\tFri Jan  1 21:00:01 2027\tpage\tx\n") "asks"
-      expect (recalled "3000\t501\t${start}\tpage\tGarden p")     "asks"
-      expect (recalled "3000\t501\t${start}\tpage Garden plan\n") "asks"
-      expect (recalled "") "asks"
+      """;
+    let (sockets, links, known) := lsof.read (string.view output);
+    let runs := read_from """
+      501 1 50 Fri Jan  1 21:00:00 2027     node web.js
+      502 1 05 Fri Jan  1 21:00:00 2027     /absent/python3
+
+      """ (ref known);
+    let all := ports.known sockets (ref links) (ref runs);
+    list.look with_shared "" (ref all)
   )
 
-let port_of : u32 -> ports.port / alloc, fail oom :=
-  | age ->
-    ports.port (
-      number  := 3000,
-      pid     := 501,
-      parent  := 1,
-      others  := nil,
-      what    := copied (own "web.js"),
-      name    := copied (own "web"),
-      script  := copied (own "web.js"),
-      file    := "/code/web.js",
-      called  := nothing (),
-      project := copied (own "shop"),
-      branch  := nothing (),
-      network := false,
-      age     := age,
-      started := copied (own start),
-      users   := nothing (),
-      callers := nil,
-      places  := nothing (),
-      way     := 4,
-      agent   := command.nobody,
-    )
-
-let kept : u32 -> ask.answer -> string / alloc, diverge, fail oom, state :=
-  | age seen -> (
-    let old  := memory.read "";
-    let runs := no_process ();
-    let all  := cons ((port_of age, seen), nil);
-    let next := memory.renewed (ref old) (ref runs) (ref all);
-    "${memory.text_of next}"
-  )
-
-let no_process : () -> list command.process :=
-  | () -> nil
-
-let recalled : string -> string / alloc, diverge, fail oom, state :=
-  | file -> (
-    let known := memory.read (string.view file);
-    let p     := port_of 1;
-    match memory.answer_of (ref p) (ref known) with
-      | none   -> "asks"
-      | some a -> match a.page with
-        | true  -> "page ${bare (view a.title)}"
-        | false -> text_of a.said
+let with_shared : string -> ref ports.port -> string / alloc, fail oom :=
+  | so_far p -> (
+    let way := match p.way with
+      | some wire.four -> "4"
+      | some wire.six  -> "6"
+      | none           -> "-";
+    "${so_far}${p.number} ${p.pid} ${bare (view p.what)} ${bare (view p.places)} ${way}\n"
   )
 
 let ages :=

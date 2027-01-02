@@ -1,0 +1,16 @@
+// Must be refused: a text that is no number turned into a port with the number 0. Do not
+// change its types to make it build.
+let env.core.(result.(err, ok), text.(str))
+let env.std.(num.u32)
+let env.(lsof.(tcp_port))
+
+let port_in : str -> tcp_port :=
+  | digits -> match u32.parse digits with
+    | ok n when 0 < n ∧ n < 65536 -> n
+    | _                           -> 0
+
+let main :=
+  | () -> (
+    let port := port_in "http";
+    ()
+  )

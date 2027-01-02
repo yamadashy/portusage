@@ -18,6 +18,7 @@ let env.std.(process, time)
 let env.(
   label,
   label.(copied, nothing, own, safe, safe_str, view),
+  lsof.(tcp_port),
   reply, wire,
   wire.(away, closed, ending, late, loopback, refused, said, secure, words),
 )
@@ -45,7 +46,7 @@ let {pub} answer := (
 )
 
 let {pub} page :
-  loopback -> u32 -> answer / alloc, async, diverge, fail oom, net, state :=
+  loopback -> tcp_port -> answer / alloc, async, diverge, fail oom, net, state :=
   | way port -> (
     let data  := mut (vec.empty_in desks ());
     let trail := mut (trail (moved := false,));

@@ -11,12 +11,20 @@ let env.core.(
   task.(async, future, join),
 )
 let env.std.(list, list.(cons, list, nil))
-let env.(ask, ask.(answer), label.(own), memory, ports, ports.(port), wire.(loopback))
+let env.(
+  ask,
+  ask.(answer),
+  label.(own),
+  lsof.(tcp_port),
+  memory, ports,
+  ports.(port),
+  wire.(loopback),
+)
 
 // What each port has answered, now or when it was asked before. All that have to be asked
 // are asked at the same time. Each has its own limit, so the slowest one decides.
 let {pub} all :
-  (loopback -> u32 -> answer / (alloc, async, diverge, fail oom, state, e)) ->
+  (loopback -> tcp_port -> answer / (alloc, async, diverge, fail oom, state, e)) ->
     ref (list memory.entry) -> ref (list port) ->
     list answer / alloc, async, diverge, fail oom, state, e :=
   | page before known -> between page 0 (list.size known) before known
@@ -24,8 +32,8 @@ let {pub} all :
 // Halves around one port keep the calls shallow: one task within another for each port
 // fills the stack from some 50 ports on.
 let between :
-  (loopback -> u32 -> answer / (alloc, async, diverge, fail oom, state, e)) -> u32 ->
-    u32 -> ref (list memory.entry) -> ref (list port) ->
+  (loopback -> tcp_port -> answer / (alloc, async, diverge, fail oom, state, e)) ->
+    u32 -> u32 -> ref (list memory.entry) -> ref (list port) ->
     list answer / alloc, async, diverge, fail oom, state, e :=
   | page from stop before known when from < stop -> (
     let middle := from + div (stop - from) 2;
@@ -42,12 +50,12 @@ let in_line : (list answer, answer, list answer) -> list answer / alloc, fail oo
 // What there is to do for a port: nothing if its answer is there, or to ask it.
 let step := (
   | is_known answer
-  | asks     (loopback, u32)
+  | asks     (loopback, tcp_port)
 )
 
 let step_for :
   u32 -> ref (list memory.entry) -> ref (list port) -> step / alloc, fail oom :=
-  | 0 before (cons (p, _))    -> match (memory.answer_of p before, ports.way p) with
+  | 0 before (cons (p, _))    -> match (memory.answer_of p before, p.way) with
     | (some known, _) -> is_known known
     | (_, some way)   -> asks (way, p.number)
     | _               -> is_known (ask.without (own "not asked") (own ""))
@@ -55,7 +63,7 @@ let step_for :
   | _ _ nil -> is_known (ask.without (own "not asked") (own ""))
 
 let done :
-  (loopback -> u32 -> answer / (alloc, async, diverge, fail oom, state, e)) -> step ->
-    answer / alloc, async, diverge, fail oom, state, e :=
+  (loopback -> tcp_port -> answer / (alloc, async, diverge, fail oom, state, e)) ->
+    step -> answer / alloc, async, diverge, fail oom, state, e :=
   | _ (is_known known)      -> known
   | page (asks (way, port)) -> page way port

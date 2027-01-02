@@ -68,11 +68,14 @@ let address_of : u32 -> safe_str -> safe / alloc, fail oom :=
     )
 
 let with_process : ref (list process) -> ref port -> line -> line / alloc, fail oom :=
-  | processes p so_far ->
-    so_far
-      |> made (own "pid") (list.look number_after (nothing ()) (ref p.others))
-      |> made (own "started") (start_of p)
-      |> made (own "started by") (chain 30 processes (nothing ()) p.parent)
+  | processes p so_far -> (
+    let pids    := list.look number_after (nothing ()) (ref p.others);
+    let counted := so_far |> of (own "pid") pids;
+    let start   := start_of p;
+    let dated   := counted |> of (own "started") start;
+    let parents := chain 30 processes (nothing ()) p.parent;
+    dated |> of (own "started by") parents
+  )
 
 let start_of : ref port -> safe / alloc, fail oom :=
   | p -> (
@@ -82,18 +85,20 @@ let start_of : ref port -> safe / alloc, fail oom :=
 
 // The other ports that belong to this one.
 let with_others : ref (list port) -> ref port -> line -> line / alloc, fail oom :=
-  | all p so_far ->
-    so_far
-      |> made (own "also has") (list.look (same_process p) (nothing ()) all)
-      |> made (own "started with") (list.look (same_moment p) (nothing ()) all)
+  | all p so_far -> (
+    let more  := list.look (same_process p) (nothing ()) all;
+    let named := so_far |> of (own "also has") more;
+    let twins := list.look (same_moment p) (nothing ()) all;
+    named |> of (own "started with") twins
+  )
 
 let with_address : ref port -> ref ask.answer -> line -> line / alloc, fail oom :=
-  | p seen so_far ->
-    so_far
-      |> of (own "listens at") p.places
-      |> paint.fact (own "scope") (words.scope p.network)
-      |> paint.fact (own "used by") (or_dash (view p.users))
-      |> of (own "server") seen.server
+  | p seen so_far -> (
+    let placed := so_far |> of (own "listens at") p.places;
+    let scoped := placed |> paint.fact (own "scope") (words.scope p.network);
+    let used   := scoped |> paint.fact (own "used by") (or_dash (view p.users));
+    used |> of (own "server") seen.server
+  )
 
 let or_dash : safe_str -> safe_str :=
   | users -> match bare users with
@@ -101,10 +106,6 @@ let or_dash : safe_str -> safe_str :=
     | _  -> users
 
 let of : safe_str -> ref safe -> line -> line / alloc, fail oom :=
-  | name value so_far -> paint.fact name (view value) so_far
-
-// The same for a text that was made for it.
-let made : safe_str -> safe -> line -> line / alloc, fail oom :=
   | name value so_far -> paint.fact name (view value) so_far
 
 let number_after : safe -> ref u32 -> safe / alloc, fail oom :=

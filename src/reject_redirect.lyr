@@ -7,10 +7,10 @@ let env.core.(
   mem.(alloc, mut),
   num.(u8, u32),
 )
-let env.(wire, wire.(ending, words))
+let env.(lsof.(tcp_port), wire, wire.(ending, words))
 
 let followed :
-  (words -> mut (vec u8) -> ending / (alloc, fail oom, state, e)) -> u32 ->
+  (words -> mut (vec u8) -> ending / (alloc, fail oom, state, e)) -> tcp_port ->
     mut (vec u8) -> ending / (alloc, fail oom, state, e) :=
   | call port data -> match call (wire.page "/") data with
     | wire.away -> wire.call wire.four port (wire.page "/") data

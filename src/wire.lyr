@@ -13,7 +13,7 @@ let env.core.(
   text.(bytes, str, string),
 )
 let env.std.net.tcp
-let env.(octets, reply)
+let env.(lsof.(tcp_port), octets, reply)
 
 // The two addresses of this computer that only itself can reach.
 let {pub} loopback := (
@@ -43,7 +43,7 @@ let {pub} words := (
 
 // One call from its start to its end. What the other side answers goes behind data.
 let {pub} call :
-  loopback -> u32 -> words -> mut (vec u8) ->
+  loopback -> tcp_port -> words -> mut (vec u8) ->
     ending / alloc, async, diverge, fail oom, net, state :=
   | way port what data ->
     match tcp.connect (address way) port (told port what data) with

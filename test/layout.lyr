@@ -16,7 +16,7 @@ let env.(
   argv.(existing),
   detail, groups,
   label.(bare, copied, nothing, own, safe, view),
-  lsof, paint, ports,
+  lsof, paint, ports, wire,
 )
 
 // A port on each line: its number, project, name, script, the value of --name, whether it
@@ -235,7 +235,9 @@ let with_port :
     let (project, line) := word line;
     let (names, line) := names_of (project_of project) line;
     let (title, facts) := facts_of project line;
-    cons (row_of (read number) names facts title, so_far)
+    match lsof.port_in number with
+      | none   -> so_far
+      | some n -> cons (row_of n names facts title, so_far)
   )
 
 // What a port is, its name, its script, the value of --name and its project.
@@ -265,10 +267,11 @@ let facts_of : str -> str -> (str, facts) / alloc, fail oom :=
   )
 
 let row_of :
-  u32 -> names -> facts -> str -> (ports.port, ask.answer) / alloc, fail oom :=
+  lsof.tcp_port -> names -> facts -> str ->
+    (ports.port, ask.answer) / alloc, fail oom :=
   | number names facts title -> (port_of number names facts, answer_of title)
 
-let port_of : u32 -> names -> facts -> ports.port / alloc, fail oom :=
+let port_of : lsof.tcp_port -> names -> facts -> ports.port / alloc, fail oom :=
   | number (what, name, script, called, project) (network, age, callers, agent) -> (
     let file := "${bare (view script)}";
     ports.port (
@@ -289,7 +292,7 @@ let port_of : u32 -> names -> facts -> ports.port / alloc, fail oom :=
       users   := nothing (),
       callers := callers,
       places  := nothing (),
-      way     := 4,
+      way     := some wire.four,
       agent   := agent,
     )
   )
