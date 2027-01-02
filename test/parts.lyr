@@ -76,7 +76,10 @@ let texts :=
       expect (
         label.of_html (bytes "Tom &amp; Ann &lt;3 &quot;x&quot; &#39;y&#x27;")
       ) "Tom & Ann <3 \"x\" 'y'"
-      expect (label.of_html (bytes "&amp;lt; &nope; R&D")) "&lt; &nope; R&D";
+      expect (label.of_html (bytes "&amp;lt; &nope; R&D")) "&lt; &nope; R&D"
+      expect (
+        label.of_html (bytes "&copy; A &ndash; Z &rarr; &amp 38;")
+      ) "© A – Z → &amp 38;";
     with it "takes out what a terminal would obey"
       expect (label.of_html (bytes "a\x1b[31mred\x1b[0m \x1b]0;owned\x07b")) "ared b"
       expect (label.of_html (bytes "b&#27;[2J\xc2\x9b1mc\x00\x08\xe2\x80\xaed")) "bcd";

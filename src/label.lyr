@@ -78,7 +78,7 @@ let spelled : mut builder -> bool -> str -> bool / alloc, fail oom, state :=
     false
   )
 
-let entity : str -> option (u32, str) :=
+let entity : str -> option (u32, str) / alloc, fail oom :=
   | rest -> match text.cut ";" rest with
     | some (name, after) when str.len name < 10 -> (
       match named name with
@@ -88,33 +88,45 @@ let entity : str -> option (u32, str) :=
     | _                                         -> none
 
 // 0 if the name is unknown. Then the text stays as it is.
-let named : str -> u32 :=
-  | "amp"    -> 38
-  | "lt"     -> 60
-  | "gt"     -> 62
-  | "quot"   -> 34
-  | "apos"   -> 39
-  | "nbsp"   -> 160
-  | "copy"   -> 169
-  | "reg"    -> 174
-  | "trade"  -> 8482
-  | "middot" -> 183
-  | "bull"   -> 8226
-  | "hellip" -> 8230
-  | "ndash"  -> 8211
-  | "mdash"  -> 8212
-  | "lsquo"  -> 8216
-  | "rsquo"  -> 8217
-  | "ldquo"  -> 8220
-  | "rdquo"  -> 8221
-  | "laquo"  -> 171
-  | "raquo"  -> 187
-  | "times"  -> 215
-  | "larr"   -> 8592
-  | "rarr"   -> 8594
-  | name     -> match text.drop_start "#" name with
-    | none        -> 0
+let named : str -> u32 / alloc, fail oom :=
+  | name -> match text.drop_start "#" name with
     | some digits -> numbered digits
+    | none -> (
+      let front := "\n${name} ";
+      match text.cut (string.view front) names with
+        | none -> 0
+        | some (_, rest) -> match text.cut "\n" rest with
+          | some (code, _) -> number (parse.natural 1114111 code)
+          | none           -> 0
+    )
+
+let names : str := """
+
+  amp 38
+  lt 60
+  gt 62
+  quot 34
+  apos 39
+  nbsp 160
+  copy 169
+  reg 174
+  trade 8482
+  middot 183
+  bull 8226
+  hellip 8230
+  ndash 8211
+  mdash 8212
+  lsquo 8216
+  rsquo 8217
+  ldquo 8220
+  rdquo 8221
+  laquo 171
+  raquo 187
+  times 215
+  larr 8592
+  rarr 8594
+
+  """
 
 let numbered : str -> u32 :=
   | digits -> match text.drop_start "x" digits with
