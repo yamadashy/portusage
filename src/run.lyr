@@ -1,6 +1,6 @@
-// The only file that starts programs. It starts two, with words that stand here and not
-// one from outside, and both only read: lsof and ps. ps prints the command line of every
-// process, so its output is sealed at once, see argv.lyr.
+// The only file that starts programs. It starts three, with words that stand here and not
+// one from outside, and all only read: lsof, ps and, for one port alone, ifconfig. ps
+// prints the command line of every process, so its output is sealed at once, see argv.lyr.
 // Of the environment it takes two variables of this program itself: HOME and NO_COLOR.
 let env.core.(
   bool.(bool, false, true),
@@ -28,7 +28,7 @@ let env.(
   argv.(existing),
   command, label,
   label.(joined, own, safe, safe_str, view),
-  lsof,
+  lan, lsof,
 )
 
 // All TCP sockets, and with them the working directory of each process. One start for
@@ -126,6 +126,16 @@ let first_line : str -> str :=
   | said -> match text.cut "\n" said with
     | some (line, _) -> line
     | none           -> said
+
+// The address of this Mac in its network, or "". Only a port that listens at every address
+// needs it.
+let {pub} lan_if : bool -> safe / alloc, async, fail oom, process, state :=
+  | false -> label.nothing ()
+  | true  -> known_from (text_of (own "ifconfig") (program "/sbin/ifconfig"))
+
+let known_from : result string safe -> safe / alloc, fail oom, state :=
+  | ok text -> label.clean (lan.address_in (string.view text))
+  | err _   -> label.nothing ()
 
 // The columns of the terminal, or none without one. In portusage | less the output is a
 // pipe, and the errors and the input still belong to the terminal. Less than 40 columns
