@@ -1,10 +1,11 @@
-// Searches in bytes that need not be a text. The words to look for are in small letters
-// and match either case. No function here has an effect, and each loop ends.
+// Searches in texts, and in bytes that need not be one. The words to look for in bytes are
+// in small letters and match either case. No function here has an effect, and each loop ends.
 let env.core.(
   array.(slice),
   bool.(bool, decide_bool, false, true),
   num.(u8, u32),
   option.(none, option, some),
+  result.(ok),
   text.(bytes, str),
 )
 
@@ -31,6 +32,25 @@ let same : u32 -> bytes -> u32 -> bytes -> bool :=
 let small : u8 -> u8 :=
   | b when 64 < b ∧ b < 91 -> b + 32
   | b -> b
+
+// What stands before the last place of a word and behind it, or none without one. That
+// of the library is made for long texts, and takes much more code.
+let {pub} cut_last : str -> str -> option (str, str) :=
+  | word whole -> match last word (str.len whole) (str.bytes whole) with
+    | none    -> none
+    | some at -> (
+      let from := at + str.len word;
+      match (str.slice 0 at whole, str.slice from (str.len whole) whole) with
+        | (ok front, ok rest) -> some (front, rest)
+        | _                   -> none
+    )
+
+// The last offset before stop where the word stands.
+let last : str -> u32 -> bytes -> option u32 :=
+  | _ 0 _ -> none
+  | word stop data -> match here word (stop - 1) data with
+    | true  -> some (stop - 1)
+    | false -> last word (stop - 1) data
 
 // The bytes from one offset up to another, or none of them if there are not so many.
 let {pub} part : u32 -> u32 -> bytes -> bytes :=
