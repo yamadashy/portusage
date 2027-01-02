@@ -1,0 +1,154 @@
+// The looks of portusage watch, one after the other. No function here can print or write
+// a file, since no row has io or fs.write. Two functions come from outside for that: tell
+// prints a line, which holds only what is safe to print, and keep saves answers.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  result.(err, ok, result),
+  task.(async),
+  text.(str, string),
+)
+let env.std.(list, list.(list), text)
+let env.(
+  ask, asking,
+  command.(process, time_in),
+  label.(nothing, safe, view),
+  lsof.(link, socket),
+  memory,
+  paint.(line),
+  ports,
+  ports.(port),
+  run, watch,
+)
+
+// What goes from one look to the next, and nothing else of a look stays: the folder of the
+// answers, whether there are colors, what the last look at the listeners has said, how many
+// looks before it have said the same, how many in a row have failed, and the servers. Or
+// why the watch is over, which is "" if nobody takes its lines any more.
+let turn := (
+  | again (string, bool, string, u32, u32, watch.state)
+  | over  safe
+)
+
+// The first look has nothing to compare with. If it fails, so does the watch.
+let {pub} watched :
+  (ref line -> bool / e) ->
+    (str -> ref memory.answers -> () / (alloc, fail oom, fs.read, e)) -> bool ->
+    safe / alloc, async, diverge, fail oom, fs.read, net, process, state, e :=
+  | tell keep colors -> (
+    let home   := run.home ();
+    let folder := memory.folder_in (string.view home);
+    let start  := again (folder, colors, "", 0, first, watch.start ());
+    rounds tell keep (looked tell keep start "")
+  )
+
+let first : u32 := 5
+
+let rounds :
+  (ref line -> bool / e) ->
+    (str -> ref memory.answers -> () / (alloc, fail oom, fs.read, e)) -> turn ->
+    safe / alloc, async, diverge, fail oom, fs.read, net, process, state, e :=
+  | _ _ (over cause) -> cause
+  | tell keep last   -> rounds tell keep (next tell keep last)
+
+let next :
+  (ref line -> bool / e) ->
+    (str -> ref memory.answers -> () / (alloc, fail oom, fs.read, e)) -> turn ->
+    turn / alloc, async, diverge, fail oom, fs.read, net, process, state, e :=
+  | tell keep last -> looked tell keep last (run.listeners_after 2000)
+
+// A whole look, unless the one that costs little says the same as some looks before.
+let looked :
+  (ref line -> bool / e) ->
+    (str -> ref memory.answers -> () / (alloc, fail oom, fs.read, e)) -> turn ->
+    string -> turn / alloc, async, diverge, fail oom, fs.read, net, process, state, e :=
+  | tell keep last text -> match same_for (string.view text) (ref last) with
+    | looks when looks < watch.patience ->
+      met tell keep last text looks (run.snapshot ())
+    | _                                 -> last
+
+// How many looks before have said the same. One that says nothing is not worth more than
+// a whole look.
+let same_for : str -> ref turn -> u32 :=
+  | "" _ -> 1
+  | text (again (_, _, last, looks, _, _)) when text.equal text (string.view last) ->
+    looks + 1
+  | _ _ -> 0
+
+// A look that fails is left out. After five in a row there is no use in going on.
+let met :
+  (ref line -> bool / e) ->
+    (str -> ref memory.answers -> () / (alloc, fail oom, fs.read, e)) -> turn ->
+    string -> u32 -> result (list socket, list link, list process) safe ->
+    turn / alloc, async, diverge, fail oom, fs.read, net, process, state, e :=
+  | _ _ (over cause) _ _ _ -> over cause
+  | tell keep (again (folder, colors, before, _, misses, s)) text looks found ->
+    match found with
+      | err cause -> match misses < 4 with
+        | true  -> again (folder, colors, before, 0, misses + 1, s)
+        | false -> over cause
+      | ok (sockets, links, processes) -> (
+        let (s, new) := compared colors sockets links (ref processes) s;
+        let seen := heard (ref folder) new;
+        finished tell keep (
+          again (folder, colors, text, looks, misses, s)
+        ) processes seen
+      )
+
+// The servers after this look, and the ports to ask.
+let compared :
+  bool -> list socket -> list link -> ref (list process) -> watch.state ->
+    (watch.state, list port) / alloc, fail oom, fs.read, state :=
+  | colors sockets links processes s -> (
+    let all  := ports.known sockets (ref links) processes;
+    let time := time_in processes;
+    let s    := watch.after colors (view time) (ref all) s;
+    let new  := watch.new_in (ref s) all;
+    (s, new)
+  )
+
+let heard :
+  ref string -> list port ->
+    list (port, ask.answer) / alloc, async, diverge, fail oom, fs.read, net, state :=
+  | folder new -> (
+    let file    := memory.text_in (string.view folder);
+    let before  := memory.read    (string.view file);
+    let answers := asking.all ask.page (ref before) (ref new);
+    list.zip answers new
+  )
+
+// The lines go out before anything else happens.
+let finished :
+  (ref line -> bool / e) ->
+    (str -> ref memory.answers -> () / (alloc, fail oom, fs.read, e)) -> turn ->
+    list process -> list (port, ask.answer) ->
+    turn / alloc, fail oom, fs.read, state, e :=
+  | _ _ (over cause) _ _ -> over cause
+  | tell keep (again (folder, colors, text, looks, misses, s)) processes seen -> (
+    let (quiet, fresh) := (decide_bool (misses = first), decide_bool (looks = 0));
+    let time := time_in (ref processes);
+    let s    := list.look (watch.came quiet fresh colors (view time)) s (ref seen);
+    match tell (watch.lines (ref s)) with
+      | false -> over (nothing ())
+      | true  -> (
+        renew keep (ref folder) (ref processes) (ref seen);
+        again (folder, colors, text, looks, 0, s)
+      )
+  )
+
+// Save what is not in the file yet, by the rules of the list.
+let renew :
+  (str -> ref memory.answers -> () / (alloc, fail oom, fs.read, e)) -> ref string ->
+    ref (list process) -> ref (list (port, ask.answer)) ->
+    () / alloc, fail oom, fs.read, state, e :=
+  | keep folder processes seen -> (
+    let file   := memory.text_in (string.view folder);
+    let before := memory.read    (string.view file);
+    let next   := memory.renewed (ref before) processes seen;
+    match text.equal (string.view file) (memory.text_of next) with
+      | true  -> ()
+      | false -> keep (string.view folder) next
+  )

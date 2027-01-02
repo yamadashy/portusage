@@ -1,0 +1,28 @@
+// Must be refused: a watch that gives out the name of a server as it is. Do not change its
+// types to make it build.
+let env.core.(
+  bool.(bool, true),
+  effect.(diverge, fail, log, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  task.(async),
+  text.(string),
+)
+let env.std.io.(println)
+let env.(command.(process), label.(safe), memory, rounds)
+
+let tell : ref string -> bool / log :=
+  | name -> (
+    println name;
+    true
+  )
+
+let keep : str -> ref memory.answers -> () :=
+  | _ _ -> ()
+
+let main :
+  () -> () / alloc, async, diverge, fail oom, fs.read, log, net, process, state :=
+  | () -> (
+    let _ := rounds.watched tell keep true;
+    ()
+  )

@@ -54,7 +54,7 @@ let steps : str := """
 
 let modules :
   str :=
-  "minus.lyr octets.lyr label.lyr title.lyr words.lyr qr.lyr paint.lyr flow.lyr git.lyr lsof.lyr lan.lyr reach.lyr reply.lyr wire.lyr ask.lyr argv.lyr command.lyr run.lyr ports.lyr draft.lyr memory.lyr asking.lyr watch.lyr detail.lyr groups.lyr"
+  "minus.lyr octets.lyr label.lyr title.lyr words.lyr qr.lyr paint.lyr flow.lyr git.lyr lsof.lyr lan.lyr reach.lyr reply.lyr wire.lyr ask.lyr argv.lyr command.lyr run.lyr ports.lyr draft.lyr memory.lyr asking.lyr watch.lyr rounds.lyr detail.lyr groups.lyr"
 
 // The folder of the test. Who makes it runs, and a second run waits until it is gone.
 let top : str := "/private/tmp/portusage-test"
@@ -68,6 +68,7 @@ let refused : str := """
   reject_line.lyr This type keeps its representation private to its module
   reject_redirect.lyr The body has an effect that its type does not name
   reject_print.lyr Expected safe_str, found str
+  reject_tell.lyr Expected ref line -> bool / _, found ref string -> bool / log
   reject_own.lyr Nothing proves what the function asks for
   reject_title.lyr Expected safe, found string
   reject_safe.lyr This type keeps its representation private to its module
