@@ -1,5 +1,6 @@
-// Searches in texts, and in bytes that need not be one. The words to look for in bytes are
-// in small letters and match either case. No function here has an effect, and each loop ends.
+// Searches in texts, and in bytes that need not be one. The words to look for in bytes, and
+// those to look for from the end, are in small letters and match either case. No function
+// here has an effect, and each loop ends.
 let env.core.(
   array.(slice),
   bool.(bool, decide_bool, false, true),
@@ -58,6 +59,18 @@ let {pub} cut_last : str -> str -> option (str, str) :=
         | (ok front, ok rest) -> some (front, rest)
         | _                   -> none
     )
+
+// A text without a word at its end.
+let {pub} without : str -> str -> str :=
+  | word whole -> match text.drop_end word whole with
+    | some front -> front
+    | none       -> whole
+
+// What stands before the last place of a word, or the whole text without one.
+let {pub} before_last : str -> str -> str :=
+  | word whole -> match cut_last word whole with
+    | some (front, _) -> front
+    | none            -> whole
 
 // The last offset before stop where the word stands.
 let last : str -> u32 -> bytes -> option u32 :=

@@ -1,6 +1,7 @@
-// Reads what ifconfig prints, for the address of this Mac in its network. Nothing here has
-// an effect on anything.
+// Reads what ifconfig prints, for the addresses of this Mac in its network and in that of
+// Tailscale. Nothing here has an effect on anything.
 let env.core.(
+  bool.(true),
   num.(u32),
   option.(none, some),
   text.(str),
@@ -9,25 +10,31 @@ let env.std.text
 
 // The address of IPv4 of the first network card that is connected, or "".
 let {pub} address_in : str -> str :=
-  | said -> behind (str.len said) "-" said
+  | said -> behind "en" "\tstatus: active" (str.len said) "-" said
 
-// The name of a card starts a line, and what is known of it stands behind a tab, its state
-// last. near is what follows its address, "" until there is one, and - if this is no card.
-// left counts bytes, of which each round takes one or more. It shows that the loop ends.
-let behind : u32 -> str -> str -> str :=
-  | 0 _ _ -> ""
-  | left near said -> match text.cut "\n" said with
+// The address of IPv4 that Tailscale has given to this Mac, or "" if it is off. Any VPN has
+// a card of that kind. Only that of Tailscale has such an address of IPv6, behind the other.
+let {pub} tail_in : str -> str :=
+  | said -> behind "utun" "\tinet6 fd7a:115c:a1e0:" (str.len said) "-" said
+
+// The name of a card starts a line, and what is known of it stands behind a tab, with what
+// tells the right one behind the address. near is what follows its address, "" until there
+// is one, and - if this is no card of that kind. left counts bytes, of which each round
+// takes one or more. It shows that the loop ends.
+let behind : str -> str -> u32 -> str -> str -> str :=
+  | _ _ 0 _ _ -> ""
+  | card sign left near said -> match text.cut "\n" said with
     | none -> ""
-    | some (line, rest) -> match (line, text.cut " " near) with
-      | ("\tstatus: active", some (address, _)) -> address
-      | _ -> behind (left - 1) (after near line) rest
+    | some (line, rest) -> match (text.starts sign line, text.cut " " near) with
+      | (true, some (address, _)) -> address
+      | _ -> behind card sign (left - 1) (after card near line) rest
 
 // A card that has got no address gives itself one that begins with 169.254.
-let after : str -> str -> str :=
-  | near line when text.starts "\t" line -> (
+let after : str -> str -> str -> str :=
+  | _ near line when text.starts "\t" line -> (
     match (near, text.drop_start "\tinet " line) with
       | ("", some found) when ¬(text.starts "169.254." found) -> found
       | _                                                     -> near
   )
-  | _ line when text.starts "en" line    -> ""
-  | _ _ -> "-"
+  | card _ line when text.starts card line -> ""
+  | _ _ _ -> "-"
