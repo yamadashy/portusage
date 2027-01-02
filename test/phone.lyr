@@ -1,5 +1,6 @@
-// Tests the QR code for a phone. The codes come from another program, the package qrcode of
-// Python, with the same size, level and mask.
+// Tests what only the view of one port needs: the QR code for a phone, and the address of
+// this Mac in what ifconfig prints. The codes come from another program, the package
+// qrcode of Python, with the same size, level and mask.
 let env.core.(
   bool.(false, true),
   effect.(diverge, fail),
@@ -10,11 +11,12 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(testing.(expect, it, suite), text)
-let env.qr
+let env.(lan, qr)
 
 let main :=
   | () -> with suite
     codes ()
+    addresses ()
 
 // An address, one of the longest, and a text of 32 bytes.
 let usual : str := """
@@ -149,3 +151,71 @@ let around :=
       ∨ qr.is_dark c across along
       ∨ qr.is_dark c along (32 - across)
       ∨ qr.is_dark c (32 - across) along
+
+// What ifconfig says of a card that is off, one without a network, a bridge, and one in a
+// network, each in its own order.
+let loopback : str := """
+  lo0: flags=8049<UP,LOOPBACK,RUNNING,MULTICAST> mtu 16384
+  	inet 127.0.0.1 netmask 0xff000000
+  	inet6 ::1 prefixlen 128
+  	status: active
+
+  """
+
+let off : str := """
+  en3: flags=8863<UP,BROADCAST,RUNNING> mtu 1500
+  	inet 192.0.2.3 netmask 0xffffff00 broadcast 192.0.2.255
+  	status: inactive
+
+  """
+
+let alone : str := """
+  en4: flags=8863<UP,BROADCAST,RUNNING> mtu 1500
+  	inet 169.254.7.7 netmask 0xffff0000 broadcast 169.254.255.255
+  	status: active
+
+  """
+
+let bridge : str := """
+  bridge100: flags=8a63<UP,BROADCAST,RUNNING> mtu 1500
+  	inet 192.0.2.100 netmask 0xffffff00 broadcast 192.0.2.255
+  	status: active
+
+  """
+
+let wireless : str := """
+  en0: flags=8863<UP,BROADCAST,RUNNING> mtu 1500
+  	options=6460<TSO4,TSO6,CHANNEL_IO>
+  	ether 00:00:5e:00:53:01
+  	inet6 fe80::1%en0 prefixlen 64 secured scopeid 0xe
+  	inet 192.0.2.7 netmask 0xffffff00 broadcast 192.0.2.255
+  	inet 192.0.2.8 netmask 0xffffff00 broadcast 192.0.2.255
+  	media: autoselect
+  	status: active
+
+  """
+
+let wired : str := """
+  en7: flags=8863<UP,BROADCAST,RUNNING> mtu 1500
+  	inet 169.254.7.7 netmask 0xffff0000 broadcast 169.254.255.255
+  	inet 192.0.2.9 netmask 0xffffff00 broadcast 192.0.2.255
+  	status: active
+
+  """
+
+let addresses :=
+  | () -> (
+    with it "finds the address of the first card that is connected"
+      expect (
+        address_in "${loopback}${off}${alone}${bridge}${wireless}${wired}"
+      ) "192.0.2.7"
+      expect (address_in "${wired}${wireless}") "192.0.2.9";
+    with it "finds none without a network"
+      expect (address_in "${loopback}${off}${alone}${bridge}") ""
+      expect (address_in "") ""
+      expect (address_in "no line break") ""
+      expect (address_in "en0:\n\tinet \n\tstatus: active\n") ""
+  )
+
+let address_in : string -> string / alloc, fail oom :=
+  | said -> "${lan.address_in (string.view said)}"
