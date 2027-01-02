@@ -14,6 +14,7 @@ let env.core.(
   universe.(type),
 )
 let env.std.(fs, fs.(facts), host.(now), text)
+let env.octets
 
 // An empty file that only the user can read.
 let {pub} fresh : type := (
@@ -77,7 +78,7 @@ let swept : str -> string -> u64 -> () / alloc, fail oom, fs.read, fs.write :=
 let without_old :
   str -> ref string -> u64 -> () -> fs.file_type -> str ->
     () / alloc, fail oom, fs.read, fs.write :=
-  | folder front made () _ name -> match text.starts (string.view front) name with
+  | folder front made () _ name -> match octets.starts (string.view front) name with
     | false -> ()
     | true  -> (
       let path := "${folder}/${name}";

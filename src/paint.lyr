@@ -122,14 +122,14 @@ let linked : bool -> u32 -> str -> str -> line -> line / alloc, fail oom :=
 
 let {pub} gap_to : u32 -> line -> line / alloc, fail oom :=
   | column so_far -> (
-    let gap := text.repeat (minus.or_0 column so_far.at) " ";
+    let gap := repeated " " "" (minus.or_0 column so_far.at);
     line (text := "${so_far.text}${gap}", at := u32.greatest column so_far.at)
   )
 
 // A new line, which starts at a column.
 let {pub} below : u32 -> line -> line / alloc, fail oom :=
   | column so_far -> (
-    let gap := text.repeat column " ";
+    let gap := repeated " " "" column;
     line (text := "${so_far.text}\n${gap}", at := column)
   )
 
@@ -149,14 +149,14 @@ let {pub} fact : safe_str -> safe_str -> line -> line / alloc, fail oom :=
     | ""    -> so_far
     | words -> (
       let front := label.bare name;
-      let gap   := text.repeat (minus.or_0 13 (str.len front)) " ";
+      let gap   := repeated " " "" (minus.or_0 13 (str.len front));
       line (text := "${so_far.text}  ${front}${gap}${words}\n", at := 0)
     )
 
 // A line under a title that is so wide.
 let {pub} rule : bool -> u32 -> line -> line / alloc, fail oom :=
   | colors columns so_far -> (
-    let bare := text.repeat columns "─";
+    let bare := repeated "─" "" columns;
     let word := styled colors faint (string.view bare);
     line (text := "${so_far.text}${word}", at := columns)
   )
@@ -202,3 +202,7 @@ let blocks : qr.code -> u32 -> u32 -> string -> string / alloc, fail oom :=
     blocks c y (x + 1) "${so_far}${block}"
   )
   | _ _ _ so_far -> so_far
+
+let repeated : str -> string -> u32 -> string / alloc, fail oom :=
+  | _ so_far 0       -> so_far
+  | word so_far left -> repeated word "${so_far}${word}" (left - 1)

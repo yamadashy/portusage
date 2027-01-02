@@ -1,13 +1,16 @@
 // Searches in texts, and in bytes that need not be one. The words to look for in bytes, and
-// those to look for from the end, are in small letters and match either case. No function
-// here has an effect, and each loop ends.
+// those to look for from the end, are in small letters and match either case. Nothing here
+// has an effect but that a path takes memory, and each loop ends.
 let env.core.(
   array.(slice),
   bool.(bool, decide_bool, false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
   num.(u8, u32),
   option.(none, option, some),
-  result.(ok),
-  text.(bytes, str),
+  result.(err, ok),
+  text.(bytes, str, string),
 )
 let env.std.text
 
@@ -95,9 +98,38 @@ let stands : u32 -> bytes -> u32 -> bytes -> bool :=
   )
   | _ _ _ _ -> true
 
+let {pub} starts : str -> str -> bool :=
+  | word whole -> stands 0 (str.bytes word) 0 (str.bytes whole)
+
+let {pub} ends : str -> str -> bool :=
+  | word whole when str.len whole < str.len word -> false
+  | word whole ->
+    stands 0 (str.bytes word) (str.len whole - str.len word) (str.bytes whole)
+
+// What follows a word at the start of a text, or none if the text starts with another one.
+let {pub} drop_start : str -> str -> option str :=
+  | word whole -> match starts word whole with
+    | true  -> some (piece (str.len word) (str.len whole) whole)
+    | false -> none
+
+// The same for the end.
+let {pub} drop_end : str -> str -> option str :=
+  | word whole -> match ends word whole with
+    | true  -> some (piece 0 (str.len whole - str.len word) whole)
+    | false -> none
+
+// What stands before an offset and behind it.
+let {pub} parted : u32 -> str -> (str, str) :=
+  | at whole -> (piece 0 at whole, piece at (str.len whole) whole)
+
+let piece : u32 -> u32 -> str -> str :=
+  | from stop whole -> match str.slice from stop whole with
+    | ok found -> found
+    | err _    -> ""
+
 // A text without a word at its end.
 let {pub} without : str -> str -> str :=
-  | word whole -> match text.drop_end word whole with
+  | word whole -> match drop_end word whole with
     | some front -> front
     | none       -> whole
 
@@ -163,3 +195,11 @@ let digit : u8 -> u32 :=
   | c when 64 < c ∧ c < 71  -> u32 c - 55
   | c when 96 < c ∧ c < 103 -> u32 c - 87
   | _                       -> 99
+
+// The path that another one names in a folder. One that starts at the root stays as it is,
+// and an empty folder adds nothing.
+let {pub} in_folder : str -> str -> string / alloc, fail oom :=
+  | "" name -> "${name}"
+  | _ name when starts "/" name      -> "${name}"
+  | folder name when ends "/" folder -> "${folder}${name}"
+  | folder name -> "${folder}/${name}"
