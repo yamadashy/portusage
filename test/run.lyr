@@ -37,18 +37,20 @@ let steps : str := """
   src LYR build MODULES ../test/layout.lyr --out ../.work/layout
   src LYR build MODULES ../test/memory.lyr --out ../.work/memory
   src LYR build MODULES ../test/draft.lyr --out ../.work/draft
+  src LYR build MODULES ../test/phone.lyr --out ../.work/phone
   .   .work/sources
   .   .work/parts
   .   .work/asking 3
   .   .work/layout
   .   .work/memory
   .   .work/draft
+  .   .work/phone
 
   """
 
 let modules :
   str :=
-  "minus.lyr octets.lyr label.lyr title.lyr words.lyr paint.lyr flow.lyr git.lyr lsof.lyr reply.lyr wire.lyr ask.lyr argv.lyr command.lyr run.lyr ports.lyr draft.lyr memory.lyr asking.lyr detail.lyr groups.lyr"
+  "minus.lyr octets.lyr label.lyr title.lyr words.lyr qr.lyr paint.lyr flow.lyr git.lyr lsof.lyr reply.lyr wire.lyr ask.lyr argv.lyr command.lyr run.lyr ports.lyr draft.lyr memory.lyr asking.lyr detail.lyr groups.lyr"
 
 // The folder of the test. Who makes it runs, and a second run waits until it is gone.
 let top : str := "/private/tmp/portusage-test"

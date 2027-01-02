@@ -1,0 +1,151 @@
+// Tests the QR code for a phone. The codes come from another program, the package qrcode of
+// Python, with the same size, level and mask.
+let env.core.(
+  bool.(false, true),
+  effect.(diverge, fail),
+  failure.(oom),
+  mem.(alloc),
+  num.(u32),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.(testing.(expect, it, suite), text)
+let env.qr
+
+let main :=
+  | () -> with suite
+    codes ()
+
+// An address, one of the longest, and a text of 32 bytes.
+let usual : str := """
+  #######..#..#..##.#######
+  #.....#.#..###.##.#.....#
+  #.###.#.#####.###.#.###.#
+  #.###.#..###....#.#.###.#
+  #.###.#.#....#.#..#.###.#
+  #.....#.##.#.####.#.....#
+  #######.#.#.#.#.#.#######
+  ........##..#............
+  ##.#..##..#..#....###.##.
+  #.#.#..#..##.##...##....#
+  .###..##.##..##...#.#..##
+  ..#.##.......##.#.##.....
+  #.#..####...#####.##.#.##
+  .##..#..#####.#.###..##.#
+  #..#..#..#..#...#..#..#.#
+  .##..#...#..###..###.#.#.
+  ###.###.#.##.##.#######..
+  ........#.....#.#...###.#
+  #######.#.#..#.##.#.#..##
+  #.....#...##.#.##...###..
+  #.###.#...###.#.#####...#
+  #.###.#.#..###.###..#.#..
+  #.###.#..#########.####.#
+  #.....#.##.###.##....#...
+  #######.####..#.#.##...##
+
+  """
+
+let longest : str := """
+  #######..##.#..##.#######
+  #.....#.#..##.###.#.....#
+  #.###.#.####..###.#.###.#
+  #.###.#..####..##.#.###.#
+  #.###.#.#..###.#..#.###.#
+  #.....#.##..##.#..#.....#
+  #######.#.#.#.#.#.#######
+  ........##....#..........
+  ##.#..##..##.#.##.###.##.
+  ..#.#...#.#.......##....#
+  .##########.....####...##
+  #..#.#.#....######.##....
+  ...#.####....##...##.#.##
+  ...#.#.####...#.#.#..##.#
+  #..#..######.#....###.#.#
+  .##.##..##.###.##...#..#.
+  ###.#.##..#...#.#######..
+  ........#.##.#..#...##..#
+  #######.###.#..##.#.##.##
+  #.....#...#.#.###...###..
+  #.###.#...##.#..######...
+  #.###.#.##...#####.####..
+  #.###.#.....##.....##.#.#
+  #.....#.##.#.#..###..#...
+  #######.####.##.#..#...##
+
+  """
+
+let full : str := """
+  #######....#####..#######
+  #.....#.########..#.....#
+  #.###.#.#.#.#.....#.###.#
+  #.###.#....##.#...#.###.#
+  #.###.#.#.######..#.###.#
+  #.....#.##...###..#.....#
+  #######.#.#.#.#.#.#######
+  ........###...#.#........
+  ##.#..##.##..##...###.##.
+  .##....####.....####....#
+  .#....#.....##..##..#..##
+  #.##.....#..##.###.##....
+  #....##.#.####..###..#.##
+  ..#.....###.#....###.##.#
+  #....##.#..#..#....##.#.#
+  .##.##...#.#.##.##..#..#.
+  ###..###....#.#.#######..
+  ........#.###.###...##..#
+  #######.#....#.##.#.##.##
+  #.....#..##.....#...####.
+  #.###.#...#####.######.##
+  #.###.#.#.#.#..##..######
+  #.###.#..##..#.##..##.#.#
+  #.....#.###########..#...
+  #######.#..###.###.#...##
+
+  """
+
+let codes :=
+  | () -> (
+    with it "draws the code of an address"
+      expect (drawn "http://192.0.2.7:3001") "${usual}"
+      expect (drawn "https://255.255.255.255:65535") "${longest}";
+    with it "takes 32 bytes and not one more"
+      expect (drawn "https://a-longer-name.local:3000")  "${full}"
+      expect (drawn "https://a-longer-name.local:30000") "none"
+      expect (drawn "http://庭庭庭庭庭庭庭庭庭")         "none";
+    with it "keeps four light squares on each side"
+      expect (edge 0 "") "no dark ones"
+  )
+
+// The squares without those around them.
+let drawn : str -> string / alloc, fail oom :=
+  | words -> match qr.of_text words with
+    | none   -> "none"
+    | some c -> rows c 4 ""
+
+let rows : qr.code -> u32 -> string -> string / alloc, fail oom :=
+  | c y so_far when y < 29 -> rows c (y + 1) (row c y 4 so_far)
+  | _ _ so_far             -> so_far
+
+let row : qr.code -> u32 -> u32 -> string -> string / alloc, fail oom :=
+  | c y x so_far when x < 29 -> match qr.is_dark c x y with
+    | true  -> row c y (x + 1) "${so_far}#"
+    | false -> row c y (x + 1) "${so_far}."
+  | _ _ _ so_far -> "${so_far}\n"
+
+// The dark squares of the four lines on each side of a code.
+let edge : u32 -> string -> string / alloc, fail oom :=
+  | n so_far when n < 132 -> match qr.of_text "x" with
+    | none   -> "no code"
+    | some c -> match around c (n >> 2) (n & 3) with
+      | true  -> edge (n + 1) "${so_far}${n} "
+      | false -> edge (n + 1) so_far
+  | _ ""     -> "no dark ones"
+  | _ so_far -> so_far
+
+let around :=
+  | (c : qr.code) (along across : u32) ->
+    qr.is_dark c along across
+      ∨ qr.is_dark c across along
+      ∨ qr.is_dark c along (32 - across)
+      ∨ qr.is_dark c (32 - across) along
