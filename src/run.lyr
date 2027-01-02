@@ -1,6 +1,7 @@
-// The only file that starts programs. It starts three, with words that stand here and not
-// one from outside, and all only read: lsof, ps and, for one port alone, ifconfig. ps
-// prints the command line of every process, so its output is sealed at once, see argv.lyr.
+// The only file that starts programs. It starts four, with words that stand here and not
+// one from outside, and all only read: lsof, ps and, for one port alone, ifconfig and
+// tailscale. ps prints the command line of every process, so its output is sealed at once,
+// see argv.lyr.
 // Of the environment it takes two variables of this program itself: HOME and NO_COLOR.
 let env.core.(
   bool.(bool, false, true),
@@ -10,7 +11,7 @@ let env.core.(
   num.(u32),
   option.(none, option, some),
   result.(err, ok, result),
-  task.(async, future, join),
+  task.(async, future, join, race),
   text.(str, string),
 )
 let env.std.(
@@ -19,13 +20,15 @@ let env.std.(
   list.(list),
   process, terminal, text,
   terminal.(error, extent, input, output),
+  time,
 )
 let env.(
   argv,
   argv.(existing),
   command, label,
   label.(joined, own, safe, safe_str, view),
-  lan, lsof, octets,
+  lan, lsof, octets, reach,
+  reach.(heard),
 )
 
 // A command as one would write it in a shell. Each word is an argument, and left counts them.
@@ -115,15 +118,52 @@ let silent : safe_str -> u32 -> safe / alloc, fail oom :=
     )
   )
 
-// The address of this Mac in its network, or "". Only a port that listens at every address
-// needs it.
-let {pub} lan_if : bool -> safe / alloc, async, fail oom, process, state :=
-  | false -> label.nothing ()
-  | true  -> known_from (text_of (own "ifconfig") (program "/sbin/ifconfig"))
+// What the page of one port needs to know of how other devices reach it: ask ifconfig, and
+// then Tailscale by the first of its programs that answers. cards is what ifconfig has said.
+// left counts the programs, 4 for all of them. It shows that the loop ends.
+let {pub} heard_of : u32 -> string -> heard / alloc, async, fail oom, process, state :=
+  | 0 cards    -> heard (cards := cards, served := "")
+  | left cards -> (
+    let answer := future (answer_of left);
+    let end    := future (too_late ());
+    onward left cards (race (answer, end)).await
+  )
 
-let known_from : result string safe -> safe / alloc, fail oom, state :=
-  | ok text -> label.clean (lan.address_in (string.view text))
-  | err _   -> label.nothing ()
+// Tailscale has a card as long as it is connected, and without one it is not asked.
+let onward :
+  u32 -> string -> result string safe ->
+    heard / alloc, async, fail oom, process, state :=
+  | left cards answer -> (
+    let said := match answer with
+      | ok text -> text
+      | err _   -> "";
+    match str.len (string.view said) with
+      | _ when left = 4 ∧ str.len (lan.tail_in (string.view said)) = 0 ->
+        heard (cards := said, served := "")
+      | _ when left = 4 -> heard_of (left - 1) said
+      | 0 when 0 < left -> heard_of (left - 1) cards
+      | _               -> heard (cards := cards, served := said)
+  )
+
+// The program of the app comes first, since that in /usr/local/bin is a script that starts
+// it. Only the script would end with the time, and what it has started would go on.
+let answer_of : u32 -> result string safe / alloc, async, fail oom, process, state :=
+  | left -> (
+    let line := match left with
+      | 4 -> "/sbin/ifconfig"
+      | 3 ->
+        "/usr/bin/env TAILSCALE_BE_CLI=true /Applications/Tailscale.app/Contents/MacOS/Tailscale serve status --json"
+      | 2 -> "/opt/homebrew/bin/tailscale serve status --json"
+      | _ -> "/usr/local/bin/tailscale serve status --json";
+    text_of (own "") (spelled 9 line)
+  )
+
+// A blank instead of an answer, after a second.
+let too_late : () -> result string safe / alloc, async, fail oom :=
+  | () -> (
+    process.sleep (time.duration (nanoseconds := 1000000000,));
+    ok " "
+  )
 
 // The columns of the terminal, or none without one. In portusage | less the output is a
 // pipe, and the errors and the input still belong to the terminal. Less than 40 columns
