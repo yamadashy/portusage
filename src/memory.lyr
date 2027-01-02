@@ -1,6 +1,6 @@
 // What each port has answered, so that a server gets one request after its start and not
 // one for each look. The file has the port, the pid, the start of the process, whether
-// there was a page, and its title. save is the only function of the program that writes.
+// there was a page, and its title. Only save writes, by means of draft.lyr.
 let env.core.(
   bool.(bool, false, true),
   effect.(fail, state),
@@ -12,7 +12,7 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(fs, list, list.(cons, list, nil), num.u32, option, text)
-let env.(ask, command.(process), label, octets, ports, ports.(port))
+let env.(ask, command.(process), draft, label, octets, ports, ports.(port))
 
 // One line of the file. outcome is page, or the words for what came instead of one.
 let {pub} entry := (
@@ -143,20 +143,17 @@ let runs : ref (list process) -> ref entry -> bool :=
     | none   -> false
     | some p -> text.equal (string.view p.started) (string.view e.started)
 
-// Write the text to a new file that only the user can read, and put it in the place of
-// the old one. If a step fails, the old file stays and nobody hears of it.
-let {pub} save : str -> ref string -> () / alloc, fail oom, fs.read, fs.write :=
+// Put this text in the place of the file. If a step fails, the old file stays and nobody
+// hears of it.
+let {pub} save : str -> ref string -> () / alloc, clock, fail oom, fs.read, fs.write :=
   | "" _ -> ()
   | folder text -> match has_folder "${folder}" with
     | false -> ()
-    | true  -> (
-      let fresh := "${folder}/answers.new";
-      match written fresh text with
-        | false -> dropped fresh
-        | true  -> match fs.rename fresh "${folder}/answers" with
-          | ok _  -> ()
-          | err _ -> dropped fresh
-    )
+    | true  -> match draft.begin folder "answers" with
+      | none -> ()
+      | some empty -> match draft.fill text empty with
+        | none      -> ()
+        | some full -> draft.publish full
 
 let has_folder : ref string -> bool / alloc, fail oom, fs.read, fs.write :=
   | folder -> match fs.is_dir folder with
@@ -169,20 +166,3 @@ let made : ref string -> bool / alloc, fail oom, fs.read, fs.write :=
     | ok _  -> match fs.set_permissions 448 folder with
       | ok _  -> true
       | err _ -> false
-
-// The file gets its permissions while it is empty. One that is there already belongs to
-// another run, or to one that was stopped, so this one gives up and the next can write.
-let written : ref string -> ref string -> bool / fs.write :=
-  | fresh text -> match fs.create_new_text fresh "" with
-    | err _ -> false
-    | ok _  -> match fs.set_permissions 384 fresh with
-      | err _ -> false
-      | ok _  -> match fs.write_text fresh text with
-        | err _ -> false
-        | ok _  -> true
-
-let dropped : ref string -> () / fs.write :=
-  | fresh -> (
-    let _ := fs.remove_file fresh;
-    ()
-  )

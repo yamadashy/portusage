@@ -1,0 +1,96 @@
+// A file that is replaced as a whole. Its new text goes into a draft beside it, and only
+// the run that has made the draft can write it, put it in place or remove it. The types
+// say how far it is: the text goes into a fresh one, and a ready one takes the place of
+// the file. Nobody else can make one of them, and each step uses it up.
+let env.core.(
+  bool.(false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u64),
+  option.(none, option, some),
+  result.(err, ok),
+  text.(str, string),
+  universe.(type),
+)
+let env.std.(fs, fs.(facts), host.(now), text)
+
+// An empty file that only the user can read.
+let {pub} fresh : type := (
+  path   : string,
+  target : string,
+)
+
+// A file that has all of its text.
+let {pub} ready : type := (
+  path   : string,
+  target : string,
+)
+
+// A draft for the file of this name in a folder, or none if that fails. The name of the
+// draft has the time, so a run does not take that of another one. If it does, the file
+// that is there stays, and this run has no draft.
+let {pub} begin :
+  str -> str -> option fresh / alloc, clock, fail oom, fs.read, fs.write :=
+  | folder name -> (
+    let target := "${folder}/${name}";
+    let path   := "${target}.new.${now ()}";
+    match fs.create_new_text path "" with
+      | err _ -> none
+      | ok _  -> match fs.set_permissions 384 path with
+        | err _ -> (
+          dropped path;
+          none
+        )
+        | ok _  -> (
+          swept folder "${name}.new" (changed path);
+          some (fresh (path := path, target := target))
+        )
+  )
+
+let {pub} fill : ref string -> fresh -> option ready / fs.write :=
+  | text (fresh (path := path, target := target)) -> match fs.write_text path text with
+    | ok _  -> some (ready (path := path, target := target))
+    | err _ -> (
+      dropped path;
+      none
+    )
+
+let {pub} publish : ready -> () / fs.write :=
+  | (ready (path := path, target := target)) -> match fs.rename path target with
+    | ok _  -> ()
+    | err _ -> dropped path
+
+let dropped : ref string -> () / fs.write :=
+  | path -> (
+    let _ := fs.remove_file path;
+    ()
+  )
+
+// A run that was killed leaves its draft. The next one removes those that are an hour
+// older than its own. No run takes that long between two steps.
+let swept : str -> string -> u64 -> () / alloc, fail oom, fs.read, fs.write :=
+  | folder front made -> match fs.read_dir "${folder}" with
+    | err _    -> ()
+    | ok names -> fs.entries (without_old folder front made) () (ref names)
+
+let without_old :
+  str -> ref string -> u64 -> () -> fs.file_type -> str ->
+    () / alloc, fail oom, fs.read, fs.write :=
+  | folder front made () _ name -> match text.starts (string.view front) name with
+    | false -> ()
+    | true  -> (
+      let path := "${folder}/${name}";
+      match changed path + 3600 < made with
+        | true  -> dropped path
+        | false -> ()
+    )
+
+// The second of the last change, or 0 if nobody knows.
+let changed : ref string -> u64 / fs.read :=
+  | path -> match fs.metadata path with
+    | ok seen -> (
+      let (second, _) := seen.modified;
+      second
+    )
+    | err _   -> 0

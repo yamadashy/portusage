@@ -57,8 +57,7 @@ let ending := (
 // write a file, and it does so with memory.save once the text is out.
 let main :
   () ->
-    exit
-      / alloc, async, diverge, fail oom, fs.read, fs.write, io, net, process, state :=
+    exit / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, net, process, state :=
   | () -> match answered (argument 0) (argument 1) with
     | misused -> usage ()
     | failed cause -> (

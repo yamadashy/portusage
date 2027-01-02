@@ -1002,8 +1002,7 @@ let homes :
     let _      := fs.remove_file (file_of top);
     let _      := fs.write_text "${folder}/answers.new" "left over";
     still top base "with a new file left over" "${top}/home";
-    still top base "once more" "${top}/home";
-    check top "writes again after that" (names_in folder) "answers";
+    check top "writes its own beside it" (kept "\tpage\t" top base) "${pages}";
     closed_folders top base;
     other_homes top base
   )
