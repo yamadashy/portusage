@@ -32,11 +32,11 @@ let main :=
     with it "reads two variables in one file"
       expect (files_with " variable \"") "run "
       expect (quoted " variable \"" "run") "NO_COLOR HOME "
-    with it "writes in two files, which main alone may call"
+    with it "writes in two files, and saves from one"
       expect (files_with "fs.write")      "draft memory portusage "
       expect (files_with "fs.write_text") "draft "
       expect (files_with "fs.rename")     "draft "
-      expect (after_first "fs.write" "portusage") "once"
+      expect (files_with "memory.save")   "portusage "
     with it "has the sequences for a terminal in one file"
       expect (files_with "\\u{1b}") "paint "
     with it "takes for safe what stands in the source, and no other text without a look"
@@ -168,13 +168,3 @@ let all_quoted : str -> str -> string -> string / alloc, diverge, fail oom :=
     | some (_, rest) -> match text.cut "\"" rest with
       | none               -> so_far
       | some (word, later) -> all_quoted front later "${so_far}${word} "
-
-let after_first : str -> str -> string / alloc, diverge, fail oom, fs.read :=
-  | word name -> (
-    let code := code_of name;
-    match text.cut word (string.view code) with
-      | none -> "never"
-      | some (_, rest) -> match text.has word rest with
-        | true  -> "more than once"
-        | false -> "once"
-  )

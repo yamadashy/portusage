@@ -5,15 +5,16 @@ let env.core.(
   bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
-  mem.(alloc, ref),
+  mem.(alloc, box, ref),
   num.(u32),
   option.(none, option, some),
-  result.(err, ok),
+  result.(err, ok, result),
   task.(async, future, join),
   text.(str, string),
 )
 let env.std.(
-  host.(argument, exit, failure, print, success, warn),
+  fs,
+  host.(argument, exit, failure, io_error, now, print, success, warn),
   list,
   list.(cons, list, nil),
   option, text,
@@ -21,21 +22,23 @@ let env.std.(
 let env.(
   ask, asking,
   command.(process),
-  detail, groups, label,
-  label.(joined, own, safe, safe_str, view),
+  detail, git, groups, label,
+  label.(copied, joined, own, safe, safe_str, view),
   lsof.(link, port_in, socket, tcp_port),
   memory, paint,
   paint.(line, plain),
   ports,
   ports.(port),
   reach.(heard),
-  rounds, run,
+  rounds, run, wait,
+  wait.(all, awaited, goal, one, quest),
 )
 
 let help : str := """
   portusage        what runs on each listening TCP port of this Mac, by project
   portusage 3000   all that is known about one port, which is asked again
   portusage watch  each server that starts or ends from now on, until Ctrl-C
+  portusage wait   the address of the server of this project, once it has a page
 
   The first section has the pages that open in a browser, the second one the other ports
   of your projects, and the last one those of all other programs. Behind the arrow stands
@@ -49,54 +52,146 @@ let help : str := """
   port within some five seconds. was 3001 stands behind a server whose script has left
   that port.
 
+  portusage wait is for the project of the folder that you are in, and takes the server
+  that has started last. portusage wait 3000 takes any answer over HTTP at that port.
+  Both give up after 60 seconds, with status 1.
+
   A server gets one request for its page after its start. The answer is remembered in
   ~/Library/Caches/portusage/.
 
   """
 
-// How a run ends: with lines for the output and answers for the memory in a folder, or with
-// words about what is wrong.
-let ending := (
-  | shown  (line, string, memory.answers)
-  | failed safe
-  | watching
-  | helped
+// What the words behind the name ask for. waits has the port, or 0 for the project here.
+let command := (
+  | lists goal
+  | watches
+  | waits u32
+  | helps
   | misused
 )
 
-// The row names all that the program may do. Of the functions here only this one may
-// write a file, and it does so with memory.save once the text is out.
+// What a look ends with: lines for the output and answers for the memory in a folder, or
+// words about what is wrong. Of a wait it can be nothing at all.
+let ending := (
+  | shown  (line, string, memory.answers)
+  | failed safe
+  | nothing
+)
+
+// The row names all that the program may do.
 let main :
   () ->
     exit / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, net, process, state :=
-  | () -> match answered (argument 0) (argument 1) with
-    | misused      -> usage ()
-    | helped       -> printed (ref "${help}")
-    | failed cause -> broken cause
-    | watching -> (
+  | () -> match asked (argument 0) (argument 1) with
+    | lists g    -> listed (looked (ref g))
+    | waits port -> begun (wait.quest_for (goal_at port) (now ()))
+    | helps      -> printed (ref "${help}")
+    | misused    -> usage ()
+    | watches -> (
       hint "Waits for changes. Ctrl-C ends it.";
       broken (rounds.watched is_told memory.save (run.colors ()))
     )
-    | shown (lines, folder, next) -> (
-      let how := printed (paint.text_of (ref lines));
-      memory.save (string.view folder) next;
-      how
+
+let asked : option string -> option string -> command / io :=
+  | none _           -> lists all
+  | (some word) more -> command_of (string.view word) (ref more)
+
+let command_of : str -> ref (option string) -> command / io :=
+  | "wait" none -> waits 0
+  | "wait" (some word) -> match (port_in (string.view word), argument 2) with
+    | (some port, none) -> waits port
+    | _                 -> misused
+  | _ (some _) -> misused
+  | "watch" _  -> watches
+  | "--help" _ -> helps
+  | word _     -> match port_in word with
+    | none      -> misused
+    | some port -> lists (one port)
+
+let listed : ending -> exit / alloc, clock, fail oom, fs.read, fs.write, io :=
+  | failed cause -> broken cause
+  | nothing      -> failure 1
+  | (shown (lines, folder, next)) -> ended (ref lines) folder next
+
+// The answers go into the file after the lines are out.
+let ended :
+  ref line -> string -> memory.answers ->
+    exit / alloc, clock, fail oom, fs.read, fs.write, io :=
+  | lines folder next -> (
+    let how := printed (paint.text_of lines);
+    memory.save (string.view folder) next;
+    how
+  )
+
+// What a wait looks for: a port, or the project of this folder as the list would name it.
+let goal_at : u32 -> goal / alloc, fail oom, fs.read, state :=
+  | port -> (
+    let name := match port with
+      | 0 -> project_at (fs.current_dir ())
+      | _ -> "port ${port}";
+    awaited (port, label.clean (string.view name))
+  )
+
+let project_at : result string io_error -> string / alloc, fail oom, fs.read :=
+  | (err _)     -> ""
+  | (ok folder) -> (
+    let (project, _) := git.of (string.view folder);
+    project
+  )
+
+let begun :
+  box quest ->
+    exit / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, net, process, state :=
+  | w -> match label.bare (wait.name_of (ref w)) with
+    | ""   -> broken (copied (own "no project here, so name a port"))
+    | name -> (
+      hint "Waits for ${name}.";
+      after_pause (ref w) "" 0 ""
     )
 
-let answered :
-  option string -> option string ->
-    ending / alloc, async, diverge, fail oom, fs.read, io, net, process, state :=
-  | none _               -> looked none
-  | (some "--help") none -> helped
-  | (some "watch")  none -> watching
-  | (some word)     none -> match port_in (string.view word) with
-    | none   -> misused
-    | wanted -> looked wanted
-  | _ _ -> misused
+// A look each half second until the line is out. The build writes down twice what stands
+// behind a pause, so that is one call of another function here. last is what the last look
+// at the listeners has said, and rests how many more that say the same will do.
+let waited :
+  ref (box quest) -> string -> u32 ->
+    exit / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, net, process, state :=
+  | w last rests -> after_pause w last rests (run.listeners_after 500)
+
+let after_pause :
+  ref (box quest) -> string -> u32 -> string ->
+    exit / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, net, process, state :=
+  | w last rests text ->
+    match (
+      wait.is_late w (now ()),
+      0 < rests ∧ text.equal (string.view text) (string.view last),
+    ) with
+      | (true, _) -> broken (wait.too_late w)
+      | (_, true) -> waited w text (rests - 1)
+      | _         -> after_look w text (looked (wait.goal_of w))
+
+// A server can open its port some time before it answers, so a whole look comes again after
+// two that cost little.
+let after_look :
+  ref (box quest) -> string -> ending ->
+    exit / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, net, process, state :=
+  | w text found -> match told_by found with
+    | some how -> how
+    | none     -> waited w text 2
+
+// How a wait ends, if this look ends it. One that has failed does not.
+let told_by : ending -> option exit / alloc, clock, fail oom, fs.read, fs.write, io :=
+  | (shown (lines, folder, next)) -> (
+    let is_blank := paint.is_blank (ref lines);
+    let how      := ended (ref lines) folder next;
+    match is_blank with
+      | true  -> none
+      | false -> some how
+  )
+  | _                             -> none
 
 let usage : () -> exit / alloc, fail oom, io :=
   | () -> (
-    warn "usage: portusage [PORT | watch | --help]";
+    warn "usage: portusage [PORT | watch | wait [PORT] | --help]";
     failure 2
   )
 
@@ -110,9 +205,9 @@ let broken : safe -> exit / alloc, fail oom, io :=
     )
 
 // A line for the one who sits there. A pipe and a file do not need it.
-let hint : str -> () / alloc, fail oom, io :=
+let hint : string -> () / alloc, fail oom, io :=
   | words -> match run.has_reader () with
-    | true  -> warn "${words}"
+    | true  -> warn words
     | false -> ()
 
 let printed : ref string -> exit / io :=
@@ -142,7 +237,7 @@ let look := (
 // Look at all ports, or at the one that is wanted. The build writes down twice what
 // stands behind a wait, so that is one call of another function.
 let looked :
-  option tcp_port ->
+  ref goal ->
     ending / alloc, async, diverge, fail oom, fs.read, io, net, process, state :=
   | wanted -> match run.snapshot () with
     | err cause -> failed cause
@@ -150,7 +245,7 @@ let looked :
       asked_at wanted (found wanted sockets (ref links) processes)
 
 let found :
-  option tcp_port -> list socket -> ref (list link) -> list process ->
+  ref goal -> list socket -> ref (list link) -> list process ->
     look / alloc, fail oom, fs.read, process, state :=
   | wanted sockets links processes -> (
     let known := ports.known sockets links (ref processes);
@@ -167,47 +262,52 @@ let found :
     )
   )
 
-let chosen_from :
-  option tcp_port -> list port -> (list port, list port) / alloc, fail oom :=
-  | none known -> (known, nil)
-  | (some number) known -> (
-    let (chosen, others) := list.fold (with_port number) (nil, nil) known;
+let chosen_from : ref goal -> list port -> (list port, list port) / alloc, fail oom :=
+  | all known -> (known, nil)
+  | g known   -> (
+    let (chosen, others) := list.fold (with_port g) (nil, nil) known;
     (chosen, list.reverse others)
   )
 
 let with_port :
-  tcp_port -> (list port, list port) -> port ->
+  ref goal -> (list port, list port) -> port ->
     (list port, list port) / alloc, fail oom :=
-  | number (chosen, others) p when p.number = number -> (cons (p, chosen), others)
-  | _ (chosen, others) p -> (chosen, cons (p, others))
+  | g (chosen, others) p -> match wait.is_wanted g (ref p) with
+    | true  -> (cons (p, chosen), others)
+    | false -> (chosen, cons (p, others))
 
-// For one port nothing counts as remembered, so it is always asked. Only there it matters
-// how other devices reach it.
+// For one port nothing counts as remembered, so it is always asked. Only if all about it
+// is shown it matters how other devices reach it.
 let asked_at :
-  option tcp_port -> look ->
+  ref goal -> look ->
     ending / alloc, async, diverge, fail oom, fs.read, io, net, process, state :=
-  | wanted l -> (
-    let (before, left) := match (wanted, ref l.ports) with
-      | (none, _) -> (memory.read (string.view l.file), 0)
-      | (_, nil)  -> (nil, 0)
-      | _         -> (nil, 4);
+  | g l -> (
+    let before := match wait.is_named g with
+      | true  -> nil
+      | false -> memory.read (string.view l.file);
+    let left := match (g, ref l.ports) with
+      | (_, nil)   -> 0
+      | (one _, _) -> 4
+      | _          -> 0;
     let first  := future (asking.all ask.page (ref before) (ref l.ports));
     let second := future (run.heard_of left "");
     let (answers, others) := (join (first, second)).await;
-    told wanted l answers (ref others)
+    told g l answers (ref others)
   )
 
 // What the file remembers is read once more here, since both views change it.
 let told :
-  option tcp_port -> look -> list ask.answer -> ref heard ->
+  ref goal -> look -> list ask.answer -> ref heard ->
     ending / alloc, fail oom, io, process, state :=
-  | none _ nil _          -> nowhere ()
-  | (some number) _ nil _ -> unheard number
-  | wanted l answers reach -> (
+  | all _ nil _          -> nowhere ()
+  | (one number) _ nil _ -> unheard number
+  | _ _ nil _            -> nothing
+  | g l answers reach -> (
     let seen  := asking.paired l.ports answers;
-    let lines := match wanted with
-      | none   -> table (ref l.processes) (ref seen)
-      | some _ -> details reach (ref l.others) (ref l.processes) (ref seen);
+    let lines := match g with
+      | all   -> table (ref l.processes) (ref seen)
+      | one _ -> details reach (ref l.others) (ref l.processes) (ref seen)
+      | _     -> wait.ready (run.colors ()) g (ref seen);
     let before := memory.read (string.view l.file);
     let next   := memory.renewed (ref before) (ref l.processes) (ref seen);
     match text.equal (string.view l.file) (memory.text_of next) with

@@ -1,0 +1,86 @@
+// What a run looks for, and the line that ends a wait. Nothing here has an effect on
+// anything else, and a line of paint.lyr can hold nothing but what is safe to print.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, box, ref),
+  num.(u32, u64),
+  text.(string),
+)
+let env.std.(list, list.(cons, list, nil), text)
+let env.(
+  ask, label,
+  label.(joined, own, safe, safe_str, same, view),
+  lsof.(tcp_port),
+  paint,
+  paint.(line),
+  ports.(port),
+)
+
+// all      every port
+// one      all about this port
+// awaited  an answer at this port or, if that is 0, a page of the project with this name
+let {pub} goal := (
+  | all
+  | one     tcp_port
+  | awaited (u32, safe)
+)
+
+// What a wait is for, and the moment of the clock when it gives up.
+let {pub} quest := (
+  goal : goal,
+  stop : u64,
+)
+
+let {pub} quest_for : goal -> u64 -> box quest / alloc, fail oom :=
+  | g now -> box (quest (goal := g, stop := now + 60000000000))
+
+let {pub} goal_of : ref {r} (box quest) -> ref {r} goal :=
+  | (box q) -> q.goal
+
+let {pub} is_late : ref (box quest) -> u64 -> bool :=
+  | (box q) now -> q.stop < now
+
+let {pub} name_of : ref (box quest) -> safe_str :=
+  | (box q) -> match ref q.goal with
+    | awaited (_, name) -> view name
+    | _                 -> own ""
+
+let {pub} too_late : ref (box quest) -> safe / alloc, fail oom :=
+  | q -> joined (own "waited 60 seconds for ") (name_of q) (own "")
+
+let {pub} is_wanted : ref goal -> ref port -> bool :=
+  | all _                 -> true
+  | (one n) p             -> decide_bool (n = p.number)
+  | (awaited (0, name)) p -> same (view name) (view p.project)
+  | (awaited (n, _))    p -> decide_bool (n = p.number)
+
+// The address of the server that has started last of those that are ready, or no line.
+let {pub} ready :
+  bool -> ref goal -> ref (list (port, ask.answer)) -> line / alloc, fail oom :=
+  | colors g seen -> (
+    let (port, scheme) := newest (is_named g) 4294967295 (0, own "") seen;
+    match label.bare scheme with
+      | "" -> paint.blank ()
+      | _  -> (
+        let url := label.address scheme (own "localhost") port;
+        paint.blank ()
+          |> paint.address colors 0 (view url)
+          |> paint.ended
+      )
+  )
+
+let {pub} is_named : ref goal -> bool :=
+  | all              -> false
+  | (awaited (0, _)) -> false
+  | _                -> true
+
+// Its port, and how to open it, which is "" without an answer over HTTP. For a port that
+// was named such an answer is enough.
+let newest :
+  bool -> u32 -> (u32, safe_str) -> ref (list (port, ask.answer)) -> (u32, safe_str) :=
+  | _ _ found nil -> found
+  | named age found (cons ((p, a), rest)) -> match (a.page ∨ named) ∧ p.age < age with
+    | true  -> newest named p.age (p.number, view a.scheme) rest
+    | false -> newest named age found rest
