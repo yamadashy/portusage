@@ -274,7 +274,14 @@ let in_terminal :
       | "NO_COLOR"  -> run_quietly (start |> with_variable "NO_COLOR" "1")
       | "piped"     -> show (told start)
       | "both"      -> show (told (with_error_taken start))
-      | _           -> show (told (alone start));
+      | "03"        -> run_quietly (start |> with_argument "${base}03")
+      | "01"        -> run_quietly (start |> with_argument "${base}01")
+      | "piped-03"  -> show (told (start |> with_argument "${base}03"))
+      | "NO_COLOR-03" -> (
+        let plain := start |> with_variable "NO_COLOR" "1";
+        run_quietly (plain |> with_argument "${base}03")
+      )
+      | _             -> show (told (alone start));
     success
   )
 
@@ -523,9 +530,17 @@ let terminal : u32 -> (str, str) :=
   | 9  -> ("0",   "colors")
   | 10 -> ("60", "piped")
   | 11 -> ("60", "both")
-  | _  -> ("60", "alone")
+  | 12 -> ("60", "alone")
+  | 13 -> ("80", "03")
+  | 14 -> ("80", "01")
+  | 15 -> ("39", "03")
+  | 16 -> ("80", "NO_COLOR-03")
+  | _  -> ("80", "piped-03")
 
-let number_of_terminals : u32 := 13
+// Those from 13 on show one port.
+let number_of_lists : u32 := 13
+
+let number_of_terminals : u32 := 18
 
 let terminals :
   ref string -> ref string ->
@@ -550,8 +565,23 @@ let terminals :
     fits top base "60" "" 6;
     fits top base "40" "" 7;
     pipes top base;
+    codes top;
     once top base
   )
+
+// A code for a phone, which a Mac without a network has no address for.
+let codes : ref string -> () / alloc, diverge, fail oom, fs.read, fs.write, io :=
+  | top -> (
+    let wanted := yes (text.has "  Phone " (string.view (shown top 17)));
+    check
+      top
+      "shows a code only in a terminal with colors and a width, for a port that is open"
+      "${coded top 13} ${coded top 14} ${coded top 15} ${coded top 16} ${coded top 17}"
+      "${wanted} no no no no"
+  )
+
+let coded : ref string -> u32 -> string / alloc, diverge, fail oom, fs.read :=
+  | top number -> yes (text.has "█▀▀▀▀▀█" (string.view (shown top number)))
 
 // The terminal still has a say while the errors or the input belong to it.
 let pipes :
@@ -681,7 +711,7 @@ let once :
     check
       top "asks a page once" "${asked top base 51}${asked top base 12}" "/ / /login ";
     check top "asks a young server without a page each time" (asked top base 50) (
-      text.repeat (1 + number_of_terminals) "/ "
+      text.repeat (1 + number_of_lists) "/ "
     )
   )
 
@@ -690,71 +720,72 @@ let asked : ref string -> ref string -> u32 -> string / alloc, fail oom, fs.read
 
 // From here on: one port.
 
-// What portusage tells about each port: the program, the page, the project, the branch,
-// whether other devices can connect, who is connected and what the server calls itself.
+// What the page of each port says: its heading, the project with the branch, who can reach
+// it, who is connected, what came instead of a page, the program and what the server calls
+// itself.
 let all_facts : str := """
-  41001  web.js: Garden plan, shop, main, this Mac, -, -
-  41002  web.js: Garden plan, shop, main, this Mac, -, -
-  41003  web.js: Garden plan, shop, main, network, -, -
-  41004  web.js: Garden plan, shop, main, network, -, -
-  41005  web.js: Garden plan, shop, main, this Mac, -, -
-  41006  web.js: a page without a title, shop, main, this Mac, -, -
-  41007  web.js: Slow page, shop, main, this Mac, -, -
-  41008  web.js: a page without a title, shop, main, this Mac, -, -
-  41009  web.js: Two reads, shop, main, this Mac, -, -
-  41010  web.js: a page without a title, shop, main, this Mac, -, -
-  41011  web.js: a page without a title, shop, main, this Mac, -, -
-  41012  web.js: Please log in, shop, main, this Mac, -, -
-  41013  web.js: Please log in, shop, main, this Mac, -, -
-  41014  web.js: a page without a title, shop, main, this Mac, -, -
-  41015  web.js: a page without a title, shop, main, this Mac, -, -
-  41016  web.js: a page without a title, shop, main, this Mac, -, -
-  41017  web.js: ared b, shop, main, this Mac, -, -
-  41018  web.js: Garden plan, shop, main, this Mac, -, -
-  41019  web.js: Garden plan, shop, main, this Mac, -, -
-  41020  web.js: no page (404), shop, main, this Mac, -, demo/1, tea
-  41021  web.js: no page (302), shop, main, this Mac, -, -
-  41022  web.js: no page (404), shop, main, this Mac, -, -
-  41023  web.js: no page (302), shop, main, this Mac, -, -
-  41024  web.js: not web, shop, main, this Mac, -, -
-  41025  web.js: not web, shop, main, this Mac, -, -
-  41026  web.js: no page (asks for https), shop, main, this Mac, -, -
-  41027  web.js: no answer, shop, main, this Mac, nc, -
-  41028  web.js: no answer, shop, main, network, nc, -
-  41040  my web server.js a: Garden plan, -, -, this Mac, -, -
-  41043  庭 é.js: Garden plan, -, -, this Mac, -, -
-  41044  web.js: 日本語のとても長い題名がここに入りますので途中で切れるはずですよね, shop/cart, fix/total, this Mac, -, -
-  41045  web.js: Garden plan, shop, main, this Mac, -, -
-  41046  web.js: Garden plan, loose, no branch, at 01234567, this Mac, -, -
-  41047  web.js: Garden plan, 庭 plan, -, this Mac, -, -
-  41048  teapot: no page (JSON), -, -, this Mac, -, -
-  41049  kettle: Garden plan, -, -, this Mac, -, -
-  41050  server.ts: no page (404), farm, -, this Mac, web.js, server.ts, demo/1, tea
-  41051  vite.js: Garden plan, farm, -, this Mac, index.js, -
-  41052  gallery: a page without a title, farm, -, this Mac, -, -
-  41053  server.ts: no page (503), farm, -, this Mac, -, -
-  41054  index.js: no page (JSON), farm, -, network, -, -
-  41055  worker.js mail: no answer, farm, -, this Mac, -, -
-  41056  worker.js stock: no answer, farm, -, network, -, -
-  41057  worker.js: no answer, farm, -, this Mac, -, -
-  41058  worker.js: no answer, farm, -, this Mac, -, -
-  41059  worker.js ready: Garden plan, farm, -, this Mac, -, -
-  41061  web.js: no page (JSON), mixed, -, this Mac, -, -
-  41062  web.js: no page (JSON), mixed, -, this Mac, -, -
-  41063  web.js: no page (JSON), twin, -, this Mac, -, -
-  41064  web.js: no page (JSON), twin, -, this Mac, -, -
-  41070  one.js: Garden plan, agents, -, this Mac, two.js, -
-  41071  two.js: no page (JSON), agents, -, network, -, -
-  41072  hand.js: no page (JSON), agents, -, this Mac, nc, -
-  41073  orphan.js: no page (JSON), agents, -, this Mac, -, -
-  41080  worker.js: no answer, fleet, -, this Mac, -, -
-  41081  worker.js: no answer, fleet, -, this Mac, -, -
-  41082  worker.js: no answer, fleet, -, this Mac, -, -
-  41083  worker.js: no page (JSON), fleet, -, this Mac, -, -
-  41084  worker.js: no page (JSON), fleet, -, this Mac, -, -
-  41085  worker.js: no page (JSON), fleet, -, this Mac, -, -
-  41086  worker.js: no page (JSON), fleet, -, this Mac, -, -
-  41087  worker.js: no page (JSON), fleet, -, this Mac, -, -
+  41001  Garden plan: shop  main, this Mac, -, -, web.js, -
+  41002  Garden plan: shop  main, this Mac, -, -, web.js, -
+  41003  Garden plan: shop  main, network, -, -, web.js, -
+  41004  Garden plan: shop  main, network, -, -, web.js, -
+  41005  Garden plan: shop  main, this Mac, -, -, web.js, -
+  41006  web: shop  main, this Mac, -, -, web.js, -
+  41007  Slow page: shop  main, this Mac, -, -, web.js, -
+  41008  web: shop  main, this Mac, -, -, web.js, -
+  41009  Two reads: shop  main, this Mac, -, -, web.js, -
+  41010  web: shop  main, this Mac, -, -, web.js, -
+  41011  web: shop  main, this Mac, -, -, web.js, -
+  41012  Please log in: shop  main, this Mac, -, -, web.js, -
+  41013  Please log in: shop  main, this Mac, -, -, web.js, -
+  41014  web: shop  main, this Mac, -, -, web.js, -
+  41015  web: shop  main, this Mac, -, -, web.js, -
+  41016  web: shop  main, this Mac, -, -, web.js, -
+  41017  ared b: shop  main, this Mac, -, -, web.js, -
+  41018  Garden plan: shop  main, this Mac, -, -, web.js, -
+  41019  Garden plan: shop  main, this Mac, -, -, web.js, -
+  41020  web: shop  main, this Mac, -, no page (404), web.js, demo/1, tea
+  41021  web: shop  main, this Mac, -, no page (302), web.js, -
+  41022  web: shop  main, this Mac, -, no page (404), web.js, -
+  41023  web: shop  main, this Mac, -, no page (302), web.js, -
+  41024  web: shop  main, this Mac, -, not web, web.js, -
+  41025  web: shop  main, this Mac, -, not web, web.js, -
+  41026  web: shop  main, this Mac, -, no page (asks for https), web.js, -
+  41027  web: shop  main, this Mac, nc, no answer, web.js, -
+  41028  web: shop  main, network, nc, no answer, web.js, -
+  41040  Garden plan: -, this Mac, -, -, my web server.js a, -
+  41043  Garden plan: -, this Mac, -, -, 庭 é.js, -
+  41044  日本語のとても長い題名がここに入りますので途中で切れるはずですよね: shop/cart  fix/total, this Mac, -, -, web.js, -
+  41045  Garden plan: shop  main, this Mac, -, -, web.js, -
+  41046  Garden plan: loose  no branch, at 01234567, this Mac, -, -, web.js, -
+  41047  Garden plan: 庭 plan, this Mac, -, -, web.js, -
+  41048  teapot: -, this Mac, -, no page (JSON), -, -
+  41049  Garden plan: -, this Mac, -, -, kettle, -
+  41050  search: farm, this Mac, web.js, server.ts, no page (404), server.ts, demo/1, tea
+  41051  Garden plan: farm, this Mac, index.js, -, vite.js, -
+  41052  gallery: farm, this Mac, -, -, -, -
+  41053  server: farm, this Mac, -, no page (503), server.ts, -
+  41054  web: farm, network, -, no page (JSON), index.js, -
+  41055  worker: farm, this Mac, -, no answer, worker.js mail, -
+  41056  worker: farm, network, -, no answer, worker.js stock, -
+  41057  worker: farm, this Mac, -, no answer, worker.js, -
+  41058  worker: farm, this Mac, -, no answer, worker.js, -
+  41059  Garden plan: farm, this Mac, -, -, worker.js ready, -
+  41061  web: mixed, this Mac, -, no page (JSON), web.js, -
+  41062  web: mixed, this Mac, -, no page (JSON), web.js, -
+  41063  web: twin, this Mac, -, no page (JSON), web.js, -
+  41064  web: twin, this Mac, -, no page (JSON), web.js, -
+  41070  Garden plan: agents, this Mac, two.js, -, one.js, -
+  41071  two: agents, network, -, no page (JSON), two.js, -
+  41072  hand: agents, this Mac, nc, no page (JSON), hand.js, -
+  41073  orphan: agents, this Mac, -, no page (JSON), orphan.js, -
+  41080  worker: fleet, this Mac, -, no answer, worker.js, -
+  41081  worker: fleet, this Mac, -, no answer, worker.js, -
+  41082  worker: fleet, this Mac, -, no answer, worker.js, -
+  41083  worker: fleet, this Mac, -, no page (JSON), worker.js, -
+  41084  worker: fleet, this Mac, -, no page (JSON), worker.js, -
+  41085  worker: fleet, this Mac, -, no page (JSON), worker.js, -
+  41086  worker: fleet, this Mac, -, no page (JSON), worker.js, -
+  41087  worker: fleet, this Mac, -, no page (JSON), worker.js, -
 
   """
 
@@ -780,9 +811,20 @@ let details :
     check top "does not put a line break into a request" (
       yes (text.has "a" (string.view (asked top base 16)))
     ) "no";
+    top_of_a_page top;
     wrong_ports top base;
     failures top base;
+    no_phone top base;
     leaks top
+  )
+
+let top_of_a_page :
+  ref string -> () / alloc, async, diverge, fail oom, fs.read, fs.write, io, process :=
+  | top -> (
+    check
+      top "names the agent that started a server"
+      "${started_by 70 top}, ${started_by 71 top}" "by Claude, by Codex";
+    check top "gives a phone an address of this Mac" (phone_is_here top) "yes"
   )
 
 // Six at a time, each with every sixth port.
@@ -831,9 +873,12 @@ let facts_from :
   | _ _ 100 so_far -> so_far
   | top base number so_far -> (
     let told := read_all "${top}/told/${number}";
-    let next := match text.cut "\n" (string.view told) with
-      | none            -> so_far
-      | some (first, _) -> "${so_far}${first}: ${facts_of (string.view told)}\n";
+    let next := match text.cut "\n" (text.trim_start (string.view told)) with
+      | none -> so_far
+      | some (title, _) -> (
+        let facts := facts_of (string.view told);
+        "${so_far}${port_of base number}  ${title}: ${facts}\n"
+      );
     facts_from top base (number + 1) (
       text.replace (string.view base) "410" (string.view next)
     )
@@ -841,15 +886,66 @@ let facts_from :
 
 let facts_of : str -> string / alloc, diverge, fail oom :=
   | told -> (
-    let front :=
-      "${in_line "page" told}, ${in_line "project" told}, ${in_line "branch" told}";
-    "${front}, ${in_line "scope" told}, ${in_line "used by" told}, ${in_line "server" told}"
+    let project := line_below "Project" told;
+    let scope   := match string.view (in_line "Phone" 8 told) with
+      | "only this Mac" -> "this Mac"
+      | _               -> "network";
+    let program := match string.view (in_line "script" 13 told) with
+      | "-"    -> in_line "program" 13 told
+      | script -> "${script}";
+    let front := "${project}, ${scope}, ${line_below "Connected now" told}";
+    "${front}, ${in_line "page" 13 told}, ${program}, ${in_line "server" 13 told}"
   )
 
-// The fact of a name, or - without one.
-let in_line : str -> str -> string / alloc, diverge, fail oom :=
-  | name told -> (
-    let gap   := text.repeat (13 - str.len name) " ";
+// The first line of a section, or - without one.
+let line_below : str -> str -> string / alloc, diverge, fail oom :=
+  | title told -> (
+    let heading := "\n${title}\n";
+    match text.cut (string.view heading) told with
+      | none -> "-"
+      | some (_, rest) -> match text.cut "\n  " rest with
+        | none -> "-"
+        | some (_, lines) -> match text.cut "\n" lines with
+          | some (line, _) -> "${line}"
+          | none           -> "${lines}"
+  )
+
+// What stands behind the age of a server of a project.
+let started_by : u32 -> ref string -> string / alloc, diverge, fail oom, fs.read :=
+  | number top -> (
+    let told := read_all "${top}/told/${number}";
+    match text.cut "s ago  " (string.view told) with
+      | none -> "nobody"
+      | some (_, rest) -> match text.cut "\n" rest with
+        | some (agent, _) -> "${agent}"
+        | none            -> "${rest}"
+  )
+
+// Whether the address for a phone is one that ifconfig has. A Mac without a network has
+// none.
+let phone_is_here :
+  ref string -> string / alloc, async, diverge, fail oom, fs.read, process :=
+  | top -> (
+    let page := read_all "${top}/told/3";
+    let all  := told (program "/sbin/ifconfig");
+    match text.drop_start "http://" (
+      string.view (in_line "Phone" 8 (string.view page))
+    ) with
+      | none -> match text.has " broadcast " (string.view all) with
+        | true  -> "no address"
+        | false -> "yes"
+      | some place -> match text.cut ":" place with
+        | none -> "no port"
+        | some (address, _) -> (
+          let its_own := "\tinet ${address} ";
+          yes (text.has (string.view its_own) (string.view all))
+        )
+  )
+
+// The fact of a name, which takes so many columns, or - without one.
+let in_line : str -> u32 -> str -> string / alloc, diverge, fail oom :=
+  | name columns told -> (
+    let gap   := text.repeat (columns - str.len name) " ";
     let front := "\n  ${name}${gap}";
     match text.cut (string.view front) told with
       | none -> "-"
@@ -859,7 +955,7 @@ let in_line : str -> str -> string / alloc, diverge, fail oom :=
   )
 
 let fact : str -> ref string -> u32 -> string / alloc, diverge, fail oom, fs.read :=
-  | name top number -> in_line name (string.view (read_all "${top}/told/${number}"))
+  | name top number -> in_line name 13 (string.view (read_all "${top}/told/${number}"))
 
 let wrong_ports :
   ref string -> ref string ->
@@ -879,7 +975,7 @@ let about :
   | top base word ->
     told (alone (portusage top base "${top}/home" "" |> with_argument word))
 
-// A sandbox lets the real lsof look at no process, or starts one of the two programs not
+// A sandbox lets the real lsof look at no process, or starts one of the programs not
 // at all.
 let failures :
   ref string -> ref string ->
@@ -894,6 +990,21 @@ let failures :
     check top "says why ps has not started" (
       without top base "process-exec (literal \"/bin/ps\")"
     ) "status 1: portusage: ps did not start: the system does not allow it\n"
+  )
+
+let no_phone :
+  ref string -> ref string ->
+    () / alloc, async, diverge, fail oom, fs.write, io, process :=
+  | top base -> (
+    let start := portusage top base "${top}/home" (
+      "(deny process-exec (literal \"/sbin/ifconfig\"))"
+    );
+    let page := told (alone (start |> with_argument (port_of base 3)));
+    let has  :=
+      | words -> yes (text.has words (string.view page));
+    check top "says nothing about a phone without ifconfig" (
+      "${has "  Mac "} ${has "Phone"}"
+    ) "yes no"
   )
 
 let without :

@@ -11,7 +11,7 @@ let env.core.(
   universe.(type),
 )
 let env.std.(num.u32, text, text.grapheme)
-let env.(label, label.(safe_str), minus)
+let env.(label, label.(safe_str), minus, qr)
 
 // The colors are those of the terminal, so that a light theme has its own.
 let {pub} style := (
@@ -81,15 +81,24 @@ let {pub} next : bool -> style -> safe_str -> line -> line / alloc, fail oom :=
     word colors style column bare so_far
   )
 
-// The address of a port, and a link to its page. Nothing of it comes from the page.
-let {pub} address : bool -> u32 -> u32 -> line -> line / alloc, fail oom :=
+// The address of a page on this Mac.
+let {pub} local : bool -> u32 -> u32 -> line -> line / alloc, fail oom :=
   | colors column port so_far -> (
-    let bare  := "http://localhost:${port}";
-    let word  := styled colors web (string.view bare);
+    let url := "http://localhost:${port}";
+    linked colors column (string.view url) so_far
+  )
+
+let {pub} address : bool -> u32 -> safe_str -> line -> line / alloc, fail oom :=
+  | colors column url so_far -> linked colors column (label.bare url) so_far
+
+// An address, and a link to its page. No part of it comes from the page.
+let linked : bool -> u32 -> str -> line -> line / alloc, fail oom :=
+  | colors column bare so_far -> (
+    let word  := styled colors web bare;
     let whole := match colors with
       | false -> word
-      | true  -> "\u{1b}]8;;http://localhost:${port}/\u{1b}\\${word}\u{1b}]8;;\u{1b}\\";
-    put column (string.view bare) whole so_far
+      | true  -> "\u{1b}]8;;${bare}/\u{1b}\\${word}\u{1b}]8;;\u{1b}\\";
+    put column bare whole so_far
   )
 
 let {pub} gap_to : u32 -> line -> line / alloc, fail oom :=
@@ -132,3 +141,45 @@ let {pub} rule : bool -> u32 -> line -> line / alloc, fail oom :=
     let word := styled colors faint (string.view bare);
     line (text := "${so_far.text}${word}", at := columns)
   )
+
+// A blank line, and a title with a rule as wide as it is.
+let {pub} heading : bool -> safe_str -> line -> line / alloc, fail oom :=
+  | colors title so_far -> (
+    let head :=
+      so_far
+        |> ended
+        |> word colors bold 0 title;
+    let wide := width head;
+    head
+      |> ended
+      |> rule colors wide
+      |> ended
+  )
+
+// A code in half blocks, each of them two squares. It brings its own black and white, so
+// that a dark terminal shows it as a light one does. With its edge it is 33 squares wide.
+let {pub} squares : qr.code -> line -> line / alloc, fail oom :=
+  | c so_far -> strips c 0 so_far
+
+let strips : qr.code -> u32 -> line -> line / alloc, fail oom :=
+  | c y so_far when y < 33 -> (
+    let strip := blocks c y 0 "";
+    strips c (y + 2) (
+      line (
+        text := "${so_far.text}  \u{1b}[38;5;16;48;5;231m${strip}\u{1b}[0m\n",
+        at   := 0,
+      )
+    )
+  )
+  | _ _ so_far -> so_far
+
+let blocks : qr.code -> u32 -> u32 -> string -> string / alloc, fail oom :=
+  | c y x so_far when x < 33 -> (
+    let block := match (qr.is_dark c x y, qr.is_dark c x (y + 1)) with
+      | (true, true)   -> "█"
+      | (true, false)  -> "▀"
+      | (false, true)  -> "▄"
+      | (false, false) -> " ";
+    blocks c y (x + 1) "${so_far}${block}"
+  )
+  | _ _ _ so_far -> so_far

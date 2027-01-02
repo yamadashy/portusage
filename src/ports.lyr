@@ -113,7 +113,7 @@ let traffic_of :
       network := list.any beyond (ref b.places),
       users   := users_of links processes (ref b.pids) b.number,
       callers := callers_of links processes (ref b.pids) b.number,
-      places  := list.look place_after (nothing ()) (ref b.places),
+      places  := places_of (ref b.places),
       way     := way_to (ref b.places),
     )
 
@@ -339,10 +339,30 @@ let loops : str -> bool :=
   | "[::1]" -> true
   | host    -> text.starts "127." host
 
+// Whether a port listens at every address of this Mac.
+let {pub} is_everywhere : tcp_port -> ref (list socket) -> bool :=
+  | number sockets -> list.any (is_any number) sockets
+
+let is_any : tcp_port -> ref socket -> bool :=
+  | number s when s.port = number -> text.equal (string.view s.host) "*"
+  | _ _ -> false
+
 let beyond : ref socket -> bool :=
   | s -> ¬(loops (string.view s.host))
 
-// The addresses, each once. * alone stands for both families.
+// The addresses, each once, and those that other devices can reach first. * alone stands
+// for both families.
+let places_of : ref (list socket) -> safe / alloc, fail oom, state :=
+  | places -> (
+    let open := list.look open_after (nothing ()) places;
+    list.look place_after open places
+  )
+
+let open_after : safe -> ref socket -> safe / alloc, fail oom, state :=
+  | so_far s -> match beyond s with
+    | true  -> place_after so_far s
+    | false -> so_far
+
 let place_after : safe -> ref socket -> safe / alloc, fail oom, state :=
   | so_far s -> (
     let host   := label.clean (string.view s.host);
