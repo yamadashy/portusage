@@ -5,7 +5,7 @@ let env.core.(
   bool.(bool, false, true),
   effect.(fail, state),
   failure.(oom),
-  mem.(alloc, ref),
+  mem.(alloc, box, ref),
   num.(u32),
   option.(none, option, some),
   text.(str, string),
@@ -25,22 +25,28 @@ let {pub} port := (
   number  : tcp_port,
   pid     : u32,
   parent  : u32,
-  others  : list u32,
-  what    : safe,
   name    : safe,
-  script  : safe,
   file    : string,
-  called  : safe,
   project : safe,
-  branch  : safe,
-  network : bool,
   age     : u32,
   started : safe,
+  agent   : agent,
+  way     : option loopback,
+  more    : box more,
+)
+
+// What only one or two places ask for. A port is handed on by nearly all functions, and the
+// box makes it half as long.
+let {pub} more := (
+  others  : list u32,
+  what    : safe,
+  script  : safe,
+  called  : safe,
+  branch  : safe,
+  network : bool,
   users   : safe,
   callers : list u32,
   places  : safe,
-  way     : option loopback,
-  agent   : agent,
 )
 
 // The addresses and the processes of a port, before anything else is known.
@@ -107,91 +113,82 @@ let has : u32 -> ref (list u32) -> bool :=
   | wanted (cons (n, _)) when u32 n = wanted -> true
   | wanted (cons (_, rest)) -> has wanted rest
 
-// Who is connected to a port, and where it can be reached.
-let traffic := (
-  network : bool,
-  users   : safe,
-  callers : list u32,
-  places  : safe,
-  way     : option loopback,
-)
-
 let described :
   ref (list link) -> ref (list process) -> bundle ->
     port / alloc, fail oom, fs.read, state :=
   | links processes b -> (
     let first := oldest processes (ref b.pids);
-    let t     := traffic_of links processes (ref b);
     match find first processes with
-      | none   -> unknown first b t
-      | some p -> served processes p b t
+      | some p -> served links processes p b
+      | none   ->
+        unknown first (
+          more_of links processes b (
+            copied (own "unknown")
+          ) (nothing ()) (nothing ()) (nothing ())
+        )
   )
 
-let traffic_of :
-  ref (list link) -> ref (list process) -> ref bundle ->
-    traffic / alloc, fail oom, state :=
-  | links processes b ->
-    traffic (
-      network := list.any beyond (ref b.places),
-      users   := users_of links processes (ref b.pids) b.number,
-      callers := callers_of links processes (ref b.pids) b.number,
-      places  := places_of (ref b.places),
-      way     := way_to (ref b.places),
-    )
-
-let unknown : u32 -> bundle -> traffic -> port / alloc, fail oom :=
-  | first b t ->
+let unknown : u32 -> (tcp_port, option loopback, box more) -> port / alloc, fail oom :=
+  | first (number, way, more) ->
     port (
-      number  := b.number,
+      number  := number,
       pid     := first,
       parent  := 0,
-      others  := b.pids,
-      what    := copied (own "unknown"),
       name    := copied (own "unknown"),
-      script  := nothing (),
       file    := "",
-      called  := nothing (),
       project := nothing (),
-      branch  := nothing (),
-      network := t.network,
       age     := 0,
       started := nothing (),
-      users   := t.users,
-      callers := t.callers,
-      places  := t.places,
-      way     := t.way,
       agent   := no_server,
+      way     := way,
+      more    := more,
     )
 
 let served :
-  ref (list process) -> ref process -> bundle -> traffic ->
+  ref (list link) -> ref (list process) -> ref process -> bundle ->
     port / alloc, fail oom, fs.read, state :=
-  | processes p b t -> (
+  | links processes p b -> (
     let (project, branch) := home_of p;
-    let what  := names_of full  processes p (ref b.pids);
     let name  := names_of short processes p (ref b.pids);
+    let what  := names_of full  processes p (ref b.pids);
     let agent := starter_of processes p (view project);
+    let (number, way, more) := more_of links processes b what (copy_of p.script) (
+      copy_of p.called
+    ) branch;
     port (
-      number  := b.number,
+      number  := number,
       pid     := p.pid,
       parent  := p.parent,
-      others  := b.pids,
-      what    := what,
       name    := name,
-      script  := copy_of p.script,
       file    := "${p.file}",
-      called  := copy_of p.called,
       project := project,
-      branch  := branch,
-      network := t.network,
       age     := p.age,
       started := copy_of p.started,
-      users   := t.users,
-      callers := t.callers,
-      places  := t.places,
-      way     := t.way,
       agent   := agent,
+      way     := way,
+      more    := more,
     )
+  )
+
+// What is known from the sockets behind a port, and the texts that go with it.
+let more_of :
+  ref (list link) -> ref (list process) -> bundle -> safe -> safe -> safe -> safe ->
+    (tcp_port, option loopback, box more) / alloc, fail oom, state :=
+  | links processes b what script called branch -> (
+    let users   := users_of links processes (ref b.pids) b.number;
+    let callers := callers_of links processes (ref b.pids) b.number;
+    let rest    := more (
+      others  := b.pids,
+      what    := what,
+      script  := script,
+      called  := called,
+      branch  := branch,
+      network := list.any beyond (ref b.places),
+      users   := users,
+      callers := callers,
+      places  := places_of (ref b.places),
+    );
+    (b.number, way_to (ref b.places), box rest)
   )
 
 // Who has started a server. That of a program with neither a project nor a runtime is
