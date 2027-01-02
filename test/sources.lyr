@@ -16,10 +16,10 @@ let env.std.(cmp, fs, fs.path, list, testing.(expect, it, suite), text)
 let main :=
   | () -> with suite
     with it "calls a port in one file, at two addresses of this Mac"
-      expect (files_with "tcp.connect") "ask "
+      expect (files_with "tcp.connect") "wire "
       expect (files_with "/ net") ""
-      expect (quoted "four -> \"" "ask") "127.0.0.1 "
-      expect (quoted "six  -> \"" "ask") "::1 "
+      expect (quoted "four -> \"" "wire") "127.0.0.1 "
+      expect (quoted "six  -> \"" "wire") "::1 "
     with it "starts two programs in one file"
       expect (files_with "run_command")    ""
       expect (files_with "process.output") "run "

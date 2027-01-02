@@ -11,7 +11,7 @@ let env.core.(
   task.(async, future, join),
 )
 let env.std.(list, list.(cons, list, nil))
-let env.(ask, ask.(answer, loopback), label.(own), memory, ports, ports.(port))
+let env.(ask, ask.(answer), label.(own), memory, ports, ports.(port), wire.(loopback))
 
 // What each port has answered, now or when it was asked before. All that have to be asked
 // are asked at the same time. Each has its own limit, so the slowest one decides.

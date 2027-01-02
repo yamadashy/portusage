@@ -1,0 +1,24 @@
+// Must be refused: a redirect to another port that is followed there. Do not change its
+// types to make it build.
+let env.core.(
+  array.(vec),
+  effect.(fail, state),
+  failure.(oom),
+  mem.(alloc, mut),
+  num.(u8, u32),
+)
+let env.(wire, wire.(ending, words))
+
+let followed :
+  (words -> mut (vec u8) -> ending / (alloc, fail oom, state, e)) -> u32 ->
+    mut (vec u8) -> ending / (alloc, fail oom, state, e) :=
+  | call port data -> match call (wire.page "/") data with
+    | wire.away -> wire.call wire.four port (wire.page "/") data
+    | how       -> how
+
+let main :=
+  | () -> (
+    let data := mut (vec.empty ());
+    let how  := followed (wire.call wire.four 80) 8080 data;
+    ()
+  )
