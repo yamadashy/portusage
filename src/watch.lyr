@@ -1,0 +1,231 @@
+// Which servers have come and gone between two looks, and a line for each. Nothing here
+// has an effect on anything, and all that it gives to print is a line of paint.lyr, so it
+// can say nothing but what is safe to print.
+let env.core.(
+  bool.(bool, decide_bool, false, true),
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  text.(string),
+  universe.(type),
+)
+let env.std.(list, list.(cons, list, nil), num.u32, text)
+let env.(
+  ask,
+  command.(by),
+  label.(bare, copied, joined, nothing, number, own, safe, safe_str, same, view),
+  lsof.(tcp_port),
+  paint,
+  paint.(faint, line, plain, style, yellow),
+  ports,
+  ports.(port),
+)
+
+// What the next look needs to know of a server, and no more. owner is its project, or its
+// name without one, and file its script, which is compared and never shown.
+let {pub} server : type := (
+  port  : tcp_port,
+  owner : safe,
+  file  : string,
+  stage : stage,
+)
+
+// told    its line is out, or it was there before the watch
+// hidden  an app without a page, which gets no line
+// asked   it has just started and had no answer, so the next look asks once more
+// gone    so many looks in a row have missed it
+let {pub} stage : type := (
+  | told
+  | hidden
+  | asked
+  | gone u32
+)
+
+// So many looks have to miss a server before it has a line. One that is back at its port
+// before that has only started again, and nobody hears of it.
+let {pub} patience : u32 := 3
+
+// After so many it is forgotten, and with it the port that it had.
+let memory : u32 := 500
+
+// A process is new for so many seconds.
+let young : u32 := 6
+
+// All that stays from one look to the next, with the lines of the last one. As a type with
+// one case it takes one word wherever it goes.
+let {pub} state : type := (
+  | holds (list server, line)
+)
+
+let {pub} start : () -> state :=
+  | () -> holds (nil, paint.blank ())
+
+let {pub} lines : ref {r} state -> ref {r} line :=
+  | (holds (_, lines)) -> lines
+
+// The ports whose server no look before has done with. After the step below, no port has
+// another server than this one.
+let {pub} new_in : ref state -> list port -> list port / alloc, fail oom :=
+  | s all -> list.reverse (each_new s nil all)
+
+// No call here waits for another one, however many ports there are.
+let each_new : ref state -> list port -> list port -> list port / alloc, fail oom :=
+  | _ so_far nil -> so_far
+  | s so_far (cons (p, rest)) -> match has_known p.number s ∨ is_early (ref p) with
+    | true  -> each_new s so_far rest
+    | false -> each_new s (cons (p, so_far)) rest
+
+let has_known : u32 -> ref state -> bool :=
+  | port (holds (servers, _)) -> is_known port servers
+
+let is_known : u32 -> ref (list server) -> bool :=
+  | _ nil -> false
+  | port (cons (s, rest)) -> match s.stage with
+    | told when s.port = port   -> true
+    | hidden when s.port = port -> true
+    | _                         -> is_known port rest
+
+// The servers after one more look, with a line for each that has ended. Those that were
+// there first have the first lines.
+let {pub} after :
+  bool -> safe_str -> ref (list port) -> state -> state / alloc, fail oom :=
+  | colors time all (holds (servers, _)) ->
+    each_later colors time all (list.reverse servers) (start ())
+
+let each_later :
+  bool -> safe_str -> ref (list port) -> list server -> state ->
+    state / alloc, fail oom :=
+  | _ _ _ nil so_far -> so_far
+  | colors time all (cons (s, rest)) so_far -> (
+    let now := later (missed_by (ref s) 1 all) s.stage;
+    match now with
+      | gone n when memory < n -> each_later colors time all rest so_far
+      | _ -> (
+        let line := end_of colors time (ref s) now;
+        let next := server (
+          port  := s.port,
+          owner := s.owner,
+          file  := s.file,
+          stage := now,
+        );
+        each_later colors time all rest (with_server next line so_far)
+      )
+  )
+
+// 14:08  - 3001  shop/fix-cart
+let end_of : bool -> safe_str -> ref server -> stage -> line / alloc, fail oom :=
+  | colors time s (gone n) when n = patience ->
+    line_of colors time faint (own "-") false s.port (view s.owner) (own "") (own "")
+  | _ _ _ _ -> paint.blank ()
+
+let with_server : server -> line -> state -> state / alloc, fail oom :=
+  | s line (holds (servers, lines)) ->
+    holds (cons (s, servers), paint.behind lines line)
+
+// For how many looks this one counts: none if the server is there, and as many as it takes
+// if another one has its port or if it has just started at another port.
+let missed_by : ref server -> u32 -> ref (list port) -> u32 :=
+  | _ looks nil -> looks
+  | s looks (cons (p, rest)) -> match decide_bool (p.number = s.port) with
+    | true when is_early p -> looks
+    | true when same (owner_of p) (view s.owner) -> 0
+    | true -> patience
+    | false when p.age < young ∧ is_like p s -> missed_by s patience rest
+    | false -> missed_by s looks    rest
+
+// Whether its process has started in the middle of the look, so that nobody knows it yet.
+// Then the port counts as closed, and the next look knows more.
+let is_early : ref port -> bool :=
+  | p -> match bare (view p.started) with
+    | "" -> true
+    | _  -> false
+
+let owner_of : ref port -> safe_str :=
+  | p -> match bare (view p.project) with
+    | "" -> view p.name
+    | _  -> view p.project
+
+// Whether a port has the same script of the same project.
+let is_like : ref port -> ref server -> bool :=
+  | p s -> match string.view s.file with
+    | ""   -> false
+    | file -> text.equal (string.view p.file) file ∧ same (owner_of p) (view s.owner)
+
+let later : u32 -> stage -> stage :=
+  | 0 told   -> told
+  | 0 hidden -> hidden
+  | 0 (gone n) when n < patience -> told
+  | n told -> gone n
+  | n (gone m) when m < patience -> gone (u32.least patience (m + n))
+  | _ (gone m) -> gone (m + 1)
+  | _ _        -> gone (memory + 1)
+
+// A port with what it has answered now. The first look is a quiet one: it asks as the list
+// does and has no lines. After a fresh change, a new server without an answer waits for the
+// next look and is asked once more.
+let {pub} came :
+  bool -> bool -> bool -> safe_str -> state -> ref (port, ask.answer) ->
+    state / alloc, fail oom :=
+  | quiet fresh colors time s (p, a) -> (
+    let stage := stage_of (fresh ∧ p.age < young) p a;
+    let line  := match stage with
+      | told when ¬quiet -> start_of colors time a.page p (ref s)
+      | _                -> paint.blank ();
+    s |> with_server (server_of p stage) line
+  )
+
+let stage_of : bool -> ref port -> ref ask.answer -> stage :=
+  | patient p a -> match patient ∧ same (view a.said) (own "no answer") with
+    | true  -> asked
+    | false -> match ports.is_apart p ∧ ¬a.page with
+      | true  -> hidden
+      | false -> told
+
+let server_of : ref port -> stage -> server / alloc, fail oom :=
+  | p stage -> (
+    let owner := copied (owner_of p);
+    server (port := p.number, owner := owner, file := "${p.file}", stage := stage)
+  )
+
+// 14:09  + 3002  shop/fix-cart  by Claude  was 3001
+let start_of :
+  bool -> safe_str -> bool -> ref port -> ref state -> line / alloc, fail oom :=
+  | colors time page p (holds (servers, _)) -> (
+    let was := old_port p.number (nearest p memory p.number servers);
+    line_of colors time plain (own "+") page p.number (owner_of p) (
+      by p.agent
+    ) (view was)
+  )
+
+let old_port : u32 -> u32 -> safe / alloc, fail oom :=
+  | port was when port = was -> nothing ()
+  | _ was -> (
+    let digits := number was;
+    joined (own "was ") (view digits) (own "")
+  )
+
+let line_of :
+  bool -> safe_str -> style -> safe_str -> bool -> u32 -> safe_str -> safe_str ->
+    safe_str -> line / alloc, fail oom :=
+  | colors time style sign page port owner by was ->
+    paint.blank ()
+      |> paint.word colors faint 0 time
+      |> paint.word colors style 7 sign
+      |> paint.port colors style page 9 port
+      |> paint.beside colors style 15 owner
+      |> paint.beside colors yellow 30 by
+      |> paint.beside colors faint 30 was
+      |> paint.ended
+
+// The port that the same script has left last, or its own one if it is back there or has
+// left none. looks goes with the best one so far.
+let nearest : ref port -> u32 -> u32 -> ref (list server) -> u32 :=
+  | _ _ was nil -> was
+  | p looks was (cons (s, rest)) -> match s.stage with
+    | gone n when n ≤ looks ∧ is_like p s -> (
+      match n < looks ∨ decide_bool (s.port = p.number) with
+        | true  -> nearest p n s.port rest
+        | false -> nearest p looks was rest
+    )
+    | _                                   -> nearest p looks was rest
