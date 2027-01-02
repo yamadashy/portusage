@@ -67,9 +67,14 @@ In Lyren, the type of a function names all that it may do, such as calling a por
 - the code that reads titles, lays out the table or chooses which servers to ask cannot call one itself,
 - the command line of another program, which can hold a password, can be read in one source file alone,
 - no page can keep the code that reads it busy forever, since each of its loops is proved to end,
-- no more than three redirects are followed.
+- a redirect cannot lead to another computer or another port, and no more than three are followed,
+- every title, name and path has lost what a terminal would obey before it is shown or remembered,
+- the remembered answers are only replaced by a complete file, and only by the run that wrote it,
+- no port is 0 or above 65535, whatever `lsof` or the remembered file says.
 
-The files `src/reject*.lyr` break such rules on purpose, and the test checks that they do not build. The types do not say that a title or a name is right, or whom a function calls. Tests check that.
+The files `src/reject*.lyr` break such rules on purpose, and the test checks that they do not build.
+
+The types do not say that a title or a name is right, or that the two addresses in `src/wire.lyr` are those of this Mac. And a text that a guard has found to be short could still go through `label.own`, the door for fixed words. Tests check these.
 
 ## Test
 
