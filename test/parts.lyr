@@ -97,6 +97,14 @@ let texts :=
     with it "takes out what a terminal would obey"
       expect (html_as_text (bytes "a\x1b[31mred\x1b[0m \x1b]0;owned\x07b"))     "ared b"
       expect (html_as_text (bytes "b&#27;[2J\xc2\x9b1mc\x00\x08\xe2\x80\xaed")) "bcd";
+    with it "leaves one blank between words, and none around them"
+      expect (text_of (label.clean "one two"))     "one two"
+      expect (text_of (label.clean " one  two\t")) "one two"
+      expect (text_of (label.clean "one "))        "one"
+      expect (text_of (label.clean "庭  é"))       "庭 é"
+      expect (text_of (label.clean "one\u{7f}"))   "one"
+      expect (text_of (label.clean " ")) ""
+      expect (text_of (label.clean ""))  "";
     with it "keeps each blank of a text that has nothing to take out"
       expect (text_of (label.exact "Fri Jan  1")) "Fri Jan  1"
       expect (text_of (label.exact "Fri\u{1b}[2J Jan  1")) "Fri Jan 1";

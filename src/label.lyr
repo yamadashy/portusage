@@ -2,6 +2,7 @@
 // what a terminal would obey instead of showing has to go. What prints takes only safe_str,
 // and this file alone can make one.
 let env.core.(
+  array.(slice),
   bool.(bool, false, true),
   effect.(fail, state),
   failure.(oom),
@@ -194,6 +195,9 @@ let mode := (
 // One line without control characters, sequences for the terminal and marks that turn
 // the direction of the row. Blanks and line breaks become one blank.
 let {pub} clean : str -> safe / alloc, fail oom, state :=
+  | "" -> nothing ()
+  | source when str.len source < most ∧ neat true 0 (str.bytes source) ->
+    safe (text := "${source}",)
   | source -> (
     let desk := arena 40000;
     let out  := mut (builder.empty_in desk);
@@ -201,6 +205,16 @@ let {pub} clean : str -> safe / alloc, fail oom, state :=
     let _ := utf8.fold (cleaned out) (plain, false) short;
     safe (text := builder.text out,)
   )
+
+// Whether a text is clean as it stands, as most are: ASCII with single blanks between the
+// words. gap says that a blank would be one too many.
+let neat : bool -> u32 -> bytes -> bool :=
+  | gap at data when at < slice.len data -> match data[at] with
+    | 32 when gap -> false
+    | 32          -> neat true  (at + 1) data
+    | c when 32 < c ∧ c < 127 -> neat false (at + 1) data
+    | _                       -> false
+  | gap _ _ -> ¬gap
 
 // A text as it is, with each of its blanks, if nothing in it has to go.
 let {pub} exact : str -> safe / alloc, fail oom, state :=
