@@ -41,6 +41,12 @@ let {pub} among : str -> str -> str -> bool :=
 let is_either : str -> bool -> str -> bool :=
   | word found other -> found ∨ text.equal word other
 
+// What stands before the first place of a word, or the whole text without one.
+let {pub} before : str -> str -> str :=
+  | word whole -> match text.cut word whole with
+    | some (front, _) -> front
+    | none            -> whole
+
 // What stands before the last place of a word and behind it, or none without one. That
 // of the library is made for long texts, and takes much more code.
 let {pub} cut_last : str -> str -> option (str, str) :=
