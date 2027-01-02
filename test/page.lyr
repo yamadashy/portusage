@@ -98,13 +98,21 @@ let open_files : str := """
 
   """
 
+// The first server has two runs of one program above it, with shells between them, and the
+// last one has only shells.
 let running : str := """
-  500   1 02:00 Thu Dec 31 21:00:00 2026     -zsh
+  490   1 09:00 Thu Dec 31 20:53:00 2026     login -pf someone
+  491 490 09:00 Thu Dec 31 20:53:00 2026     -zsh
+  492 491 02:02 Thu Dec 31 20:59:58 2026     just all
+  493 492 02:02 Thu Dec 31 20:59:58 2026     /bin/bash -eu
+  494 493 02:01 Thu Dec 31 20:59:59 2026     just dev
+  495 494 02:01 Thu Dec 31 20:59:59 2026     sh -eu
+  500 495 02:00 Thu Dec 31 21:00:00 2026     pnpm-native dev
   501 500 01:40 Thu Dec 31 21:00:20 2026     node /absent/web.js
   502 501 01:39 Thu Dec 31 21:00:21 2026     node /absent/worker.js
   503 500 01:40 Thu Dec 31 21:00:20 2026     node /absent/api.js
   504   1 00:03 Thu Dec 31 21:01:57 2026     curl localhost:3000
-  505   1 02:00 Thu Dec 31 21:00:00 2026     node /absent/other.js
+  505 491 02:00 Thu Dec 31 21:00:00 2026     node /absent/other.js
 
   """
 
@@ -125,7 +133,7 @@ let all_of_3000 : str := """
     pid          502, 501
     started      Thu Dec 31 21:00:20 2026
     age          1m
-    started by   zsh
+    started by   pnpm-native, just
     also has     3001
     started with 3002
     listens at   127.0.0.1:3000, [::1]:3000
@@ -145,7 +153,7 @@ let all_of_3001 : str := """
     pid          501
     started      Thu Dec 31 21:00:20 2026
     age          1m
-    started by   zsh
+    started by   pnpm-native, just
     also has     3000
     started with 3002
     listens at   *:3001
@@ -165,7 +173,7 @@ let all_of_3002 : str := """
     pid          503
     started      Thu Dec 31 21:00:20 2026
     age          1m
-    started by   zsh
+    started by   pnpm-native, just
     started with 3000, 3001
     listens at   *:3002
 
