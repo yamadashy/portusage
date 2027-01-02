@@ -4,7 +4,7 @@ let env.core.(
   bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
-  mem.(alloc, ref),
+  mem.(alloc, box, ref),
   num.(u32),
   option.(none, some),
   result.(err, ok),
@@ -299,30 +299,34 @@ let port_of : tcp_port -> str -> str -> u32 -> str -> port / alloc, fail oom, st
       number := number,
       pid    := number,
       parent := 1,
-      others := nil,
-      what   := clean name,
       name   := clean name,
-      script := nothing (),
       file   := match file with
         | "-" -> ""
         | _   -> "${file}",
-      called  := nothing (),
       project := clean project,
-      branch  := nothing (),
-      network := false,
       age     := age,
       started := match by with
         | "early" -> nothing ()
         | _       -> exact "Fri Jan  1 21:00:00 2027",
-      users   := nothing (),
-      callers := nil,
-      places  := nothing (),
-      way     := some wire.four,
-      agent   := match by with
+      agent := match by with
         | "claude" -> command.claude
         | "codex"  -> command.codex
         | "-"      -> command.nobody
         | _        -> command.no_server,
+      way  := some wire.four,
+      more := box (
+        ports.more (
+          others  := nil,
+          what    := clean name,
+          script  := nothing (),
+          called  := nothing (),
+          branch  := nothing (),
+          network := false,
+          users   := nothing (),
+          callers := nil,
+          places  := nothing (),
+        )
+      ),
     )
   )
 

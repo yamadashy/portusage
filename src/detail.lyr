@@ -3,7 +3,7 @@ let env.core.(
   bool.(bool, false, true),
   effect.(fail, state),
   failure.(oom),
-  mem.(alloc, ref),
+  mem.(alloc, box, ref),
   num.(u32),
   option.(none, option, some),
   text.(str, string),
@@ -39,25 +39,29 @@ let {pub} shown :
     ref ask.answer -> line / alloc, fail oom, state :=
   | colors columns far all processes p seen ->
     paint.blank ()
-      |> with_front colors columns far p seen
+      |> with_title colors columns (title_of seen (ref p.name))
+      |> with_front colors columns far p p.more seen.scheme
       |> paint.heading colors (own "Process")
       |> with_facts all processes p seen
 
-let with_front :
-  bool -> u32 -> ref heard -> ref port -> ref ask.answer -> line ->
-    line / alloc, fail oom, state :=
-  | colors columns far p seen so_far -> (
+let with_title : bool -> u32 -> safe_str -> line -> line / alloc, fail oom :=
+  | colors columns title so_far -> (
     let title := label.fit (
       match columns with
         | 0 -> groups.widest
         | _ -> u32.least groups.widest columns
-    ) (title_of seen (ref p.name));
-    so_far
-      |> paint.heading colors (view title)
-      |> with_places colors columns far p.network p.number p.places p.way seen.scheme
-      |> with_project colors p.project p.branch p.age p.agent
-      |> with_users colors p.users
+    ) title;
+    paint.heading colors (view title) so_far
   )
+
+let with_front :
+  bool -> u32 -> ref heard -> ref port -> ref (box ports.more) -> ref safe -> line ->
+    line / alloc, fail oom, state :=
+  | colors columns far p (box m) scheme so_far ->
+    so_far
+      |> with_places colors columns far m.network p.number m.places p.way scheme
+      |> with_project colors p.project m.branch p.age p.agent
+      |> with_users colors m.users
 
 let title_of : ref {r} ask.answer -> ref {r} safe -> safe_str :=
   | seen name -> match seen.page ∧ has seen.title with
@@ -195,13 +199,23 @@ let with_facts :
     line / alloc, fail oom :=
   | all processes p seen so_far ->
     so_far
-      |> with_answer seen (ref p.name) p.script p.what
-      |> with_pids p.others
+      |> with_program (ref p.name) p.more seen
       |> with_times p.started p.project p.age
       |> with_parents processes p.parent
       |> with_others all p
-      |> of (own "listens at") p.places
+      |> with_places_in p.more
       |> of (own "server") seen.server
+
+let with_program :
+  ref safe -> ref (box ports.more) -> ref ask.answer -> line ->
+    line / alloc, fail oom :=
+  | name (box m) seen so_far ->
+    so_far
+      |> with_answer seen name m.script m.what
+      |> with_pids m.others
+
+let with_places_in : ref (box ports.more) -> line -> line / alloc, fail oom :=
+  | (box m) so_far -> so_far |> of (own "listens at") m.places
 
 // What came instead of a page, and the program if the heading does not say it.
 let with_answer :

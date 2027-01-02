@@ -4,7 +4,7 @@ let env.core.(
   bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
-  mem.(alloc, ref),
+  mem.(alloc, box, ref),
   num.(u8, u32),
   option.(none, some),
   result.(err, ok),
@@ -545,13 +545,14 @@ let both : str -> str -> string / alloc, diverge, fail oom, fs.read, state :=
   )
 
 let with_shared : string -> ref ports.port -> string / alloc, fail oom :=
-  | so_far p -> (
-    let way := match p.way with
-      | some wire.four -> "4"
-      | some wire.six  -> "6"
-      | none           -> "-";
-    "${so_far}${p.number} ${p.pid} ${bare (view p.what)} ${bare (view p.places)} ${way}\n"
-  )
+  | so_far p -> match ref p.more with
+    | box m -> (
+      let way := match p.way with
+        | some wire.four -> "4"
+        | some wire.six  -> "6"
+        | none           -> "-";
+      "${so_far}${p.number} ${p.pid} ${bare (view m.what)} ${bare (view m.places)} ${way}\n"
+    )
 
 let ages :=
   | () -> with it "says an age in one unit"

@@ -5,7 +5,7 @@ let env.core.(
   bool.(bool, decide_bool, false, true),
   effect.(fail),
   failure.(oom),
-  mem.(alloc, ref),
+  mem.(alloc, box, ref),
   num.(u32),
   option.(none, option, some),
   text.(str, string),
@@ -100,37 +100,46 @@ let with_row :
     ref (port, ask.answer) -> list row / alloc, fail oom :=
   | processes seen so_far (p, a) -> (
     let folded := is_folded seen p a;
-    let new    := row (
+    cons (row_of processes seen folded p a p.more, so_far)
+  )
+
+let row_of :
+  ref (list process) -> ref (list (port, ask.answer)) -> bool -> ref port ->
+    ref ask.answer -> ref (box ports.more) -> row / alloc, fail oom :=
+  | processes seen folded p a (box m) ->
+    row (
       port    := p.number,
       project := copy_of p.project,
       apart   := ports.is_apart p,
-      network := p.network,
+      network := m.network,
       age     := p.age,
       page    := a.page,
-      name    := copied (name_of seen p a),
-      script  := script_of folded p,
+      name    := copied (name_of folded p a),
+      script  := script_of folded (ref m.script) (ref m.called),
       file    := "${p.file}",
       users   := list.look (
         with_user processes seen (view p.project)
-      ) (nothing ()) (ref p.callers),
+      ) (nothing ()) (ref m.callers),
       folded := folded,
       mark   := p.agent,
-    );
-    cons (new, so_far)
-  )
+    )
 
-let name_of :
-  ref (list (port, ask.answer)) -> ref {r} port -> ref {r} ask.answer -> safe_str :=
-  | _ _ a when a.page ∧ has a.title                 -> view a.title
-  | seen p a when is_folded seen p a ∧ has p.called -> view p.called
-  | _ p _ -> view p.name
+let name_of : bool -> ref {r} port -> ref {r} ask.answer -> safe_str :=
+  | _ _ a when a.page ∧ has a.title -> view a.title
+  | true p _ -> match bare (called_of p.more) with
+    | "" -> view p.name
+    | _  -> called_of p.more
+  | _ p _    -> view p.name
+
+let called_of : ref (box ports.more) -> safe_str :=
+  | (box m) -> view m.called
 
 let has : ref safe -> bool :=
   | words -> 0 < str.len (bare (view words))
 
-let script_of : bool -> ref port -> safe / alloc, fail oom :=
-  | folded p when folded ∨ ¬(has p.called) -> copy_of p.script
-  | _ p -> joined (view p.script) (own " ") (view p.called)
+let script_of : bool -> ref safe -> ref safe -> safe / alloc, fail oom :=
+  | folded script called when folded ∨ ¬(has called) -> copy_of script
+  | _ script called -> joined (view script) (own " ") (view called)
 
 // Three rows or more of one script and one mark that have no page say little on their own.
 let is_folded : ref (list (port, ask.answer)) -> ref port -> ref ask.answer -> bool :=
@@ -192,7 +201,7 @@ let called_from :
   ref (list (port, ask.answer)) -> safe_str -> ref port -> ref ask.answer ->
     safe / alloc, fail oom :=
   | seen project q a -> (
-    let name := name_of seen q a;
+    let name := name_of (is_folded seen q a) q a;
     match has q.project ∧ ¬(same (view q.project) project) with
       | true  -> joined (view q.project) (own " ") name
       | false -> copied name
