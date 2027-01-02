@@ -7,7 +7,7 @@ let env.core.(
   failure.(oom),
   mem.(alloc, ref),
   num.(u32),
-  option.(some),
+  option.(none, option, some),
   task.(async),
   text.(str, string),
 )
@@ -20,6 +20,7 @@ let env.std.(
 let env.(
   ask, asking, command,
   label.(bare, copied, nothing, own, view),
+  lsof.(tcp_port),
   memory, ports,
   ports.(port),
   wire,
@@ -99,7 +100,7 @@ let looked :
 let without_end : (string, string) -> (string, string) / alloc, fail oom :=
   | (told, file) -> (told, "${text.trim_end (string.view file)}")
 
-let server : wire.loopback -> u32 -> ask.answer / alloc, fail oom :=
+let server : wire.loopback -> tcp_port -> ask.answer / alloc, fail oom :=
   | _ 3003 -> said true  "shop" ""
   | _ _    -> said false ""     "no page (404)"
 
@@ -131,14 +132,15 @@ let ports_from : u32 -> u32 -> u32 -> str -> list port / alloc, fail oom :=
   | 0 _ _ _ -> nil
   | n pid age started -> (
     let p := match n with
-      | 3 -> port_of 3003 pid 1   4 early
-      | 2 -> port_of 3002 502 age 4 started
-      | _ -> port_of 3001 501 1   0 early;
+      | 3 -> port_of 3003 pid 1   (some wire.four) early
+      | 2 -> port_of 3002 502 age (some wire.four) started
+      | _ -> port_of 3001 501 1 none early;
     cons (p, ports_from (n - 1) pid age started)
   )
 
-// way is 4 for a port that this Mac can ask, and 0 for another one.
-let port_of : u32 -> u32 -> u32 -> u32 -> str -> port / alloc, fail oom :=
+// A port without a way is one that this Mac cannot ask.
+let port_of :
+  tcp_port -> u32 -> u32 -> option wire.loopback -> str -> port / alloc, fail oom :=
   | number pid age way started ->
     port (
       number  := number,

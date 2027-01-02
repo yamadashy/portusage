@@ -1,0 +1,104 @@
+// Tests the file of answers: which answers go in, and which ones are taken out again.
+let env.core.(
+  bool.(false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, ref),
+  num.(u32),
+  option.(none, some),
+  text.(str, string),
+)
+let env.std.(list, list.(cons, list, nil), testing.(expect, it, suite))
+let env.(ask, command, label.(bare, copied, nothing, own, view), memory, ports, wire)
+
+let main :=
+  | () -> with suite
+    remembered ()
+
+let start : str := "Fri Jan  1 21:00:00 2027"
+
+let remembered :=
+  | () -> (
+    with it "keeps a page at once"
+      expect (
+        kept 1 (ask.paged (copied (own "Garden plan")))
+      ) "3000\t501\tFri Jan  1 21:00:00 2027\tpage\tGarden plan\n";
+    with it "keeps another answer from 30 seconds on"
+      expect (kept 29 (ask.without (own "no page (404)") (own "http"))) ""
+      expect (
+        kept 30 (ask.without (own "no page (404)") (own "http"))
+      ) "3000\t501\tFri Jan  1 21:00:00 2027\tno page (404)\t\n";
+    with it "knows the answer of the same process"
+      expect (recalled "3000\t501\t${start}\tpage\tGarden plan\n") "page Garden plan"
+      expect (
+        recalled "3000\t501\t${start}\tpage\tGarden plan\tmore\n"
+      ) "page Garden plan"
+      expect (recalled "3000\t501\t${start}\tno page (404)\t\n") "no page (404)"
+      expect (
+        recalled "x\ty\n\n3000\t501\t${start}\tpage\tGarden plan\n"
+      ) "page Garden plan"
+      expect (recalled "3000\t501\t${start}\tpage\ta\u{1b}]0;x\u{7}b\n") "page ab";
+    with it "asks again after a new start or for a line that is not whole"
+      expect (recalled "3000\t502\t${start}\tpage\tGarden plan\n")       "asks"
+      expect (recalled "3001\t501\t${start}\tpage\tGarden plan\n")       "asks"
+      expect (recalled "3000\t501\tFri Jan  1 21:00:01 2027\tpage\tx\n") "asks"
+      expect (recalled "3000\t501\t${start}\tpage\tGarden p")     "asks"
+      expect (recalled "3000\t501\t${start}\tpage Garden plan\n") "asks"
+      expect (recalled "") "asks";
+    with it "leaves out a line whose port is none"
+      expect (known_in "1\t5\t\tpage\tx\n65535\t5\t\tpage\tx\n") "2"
+      expect (known_in "0\t5\t\tpage\tx\n65536\t5\t\tpage\tx\n-\t5\t\tpage\tx\n") "0"
+  )
+
+let known_in : str -> string / alloc, diverge, fail oom, state :=
+  | file -> (
+    let known := memory.read file;
+    "${list.size (ref known)}"
+  )
+
+let port_of : u32 -> ports.port / alloc, fail oom :=
+  | age ->
+    ports.port (
+      number  := 3000,
+      pid     := 501,
+      parent  := 1,
+      others  := nil,
+      what    := copied (own "web.js"),
+      name    := copied (own "web"),
+      script  := copied (own "web.js"),
+      file    := "/code/web.js",
+      called  := nothing (),
+      project := copied (own "shop"),
+      branch  := nothing (),
+      network := false,
+      age     := age,
+      started := copied (own start),
+      users   := nothing (),
+      callers := nil,
+      places  := nothing (),
+      way     := some wire.four,
+      agent   := command.nobody,
+    )
+
+let kept : u32 -> ask.answer -> string / alloc, diverge, fail oom, state :=
+  | age seen -> (
+    let old  := memory.read "";
+    let runs := no_process ();
+    let all  := cons ((port_of age, seen), nil);
+    let next := memory.renewed (ref old) (ref runs) (ref all);
+    "${memory.text_of next}"
+  )
+
+let no_process : () -> list command.process :=
+  | () -> nil
+
+let recalled : string -> string / alloc, diverge, fail oom, state :=
+  | file -> (
+    let known := memory.read (string.view file);
+    let p     := port_of 1;
+    match memory.answer_of (ref p) (ref known) with
+      | none   -> "asks"
+      | some a -> match a.page with
+        | true  -> "page ${bare (view a.title)}"
+        | false -> "${bare (view a.said)}"
+  )

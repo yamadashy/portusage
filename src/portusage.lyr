@@ -2,13 +2,12 @@
 // all that is known about one of them.
 let env.core.(
   arith.(div),
-  bool.(bool, decide_bool, false, true),
+  bool.(false, true),
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, ref),
-  num.(u32),
   option.(none, option, some),
-  result.(err, ok, result),
+  result.(err, ok),
   task.(async, future, join),
   text.(str, string),
 )
@@ -16,15 +15,14 @@ let env.std.(
   host.(argument, exit, failure, print, success, warn),
   list,
   list.(cons, list, nil),
-  num.(problem),
-  num.u32, option, text,
+  option, text,
 )
 let env.(
   ask, asking,
   command.(process),
   detail, groups, label,
   label.(joined, own, safe, view),
-  lsof.(link, socket),
+  lsof.(link, port_in, socket, tcp_port),
   memory, paint,
   paint.(line, plain),
   ports,
@@ -78,16 +76,12 @@ let main :
 let answered :
   option string -> option string ->
     ending / alloc, async, diverge, fail oom, fs.read, io, net, process, state :=
-  | none _               -> looked 0
+  | none _               -> looked none
   | (some "--help") none -> helped
-  | (some word)     none -> asked (u32.parse (string.view word))
+  | (some word)     none -> match port_in (string.view word) with
+    | none   -> misused
+    | wanted -> looked wanted
   | _ _ -> misused
-
-let asked :
-  result u32 problem ->
-    ending / alloc, async, diverge, fail oom, fs.read, io, net, process, state :=
-  | ok n when 0 < n ∧ n < 65536 -> looked n
-  | _                           -> misused
 
 let usage : () -> exit / alloc, fail oom, io :=
   | () -> (
@@ -110,21 +104,22 @@ let look := (
   file      : string,
 )
 
-// Look at all ports, or at one if there is a number. The build writes down twice what
+// Look at all ports, or at the one that is wanted. The build writes down twice what
 // stands behind a wait, so that is one call of another function.
 let looked :
-  u32 -> ending / alloc, async, diverge, fail oom, fs.read, io, net, process, state :=
-  | number -> match run.snapshot () with
+  option tcp_port ->
+    ending / alloc, async, diverge, fail oom, fs.read, io, net, process, state :=
+  | wanted -> match run.snapshot () with
     | err cause -> failed cause
     | ok (sockets, links, processes) ->
-      asked_at number (found number sockets (ref links) processes)
+      asked_at wanted (found wanted sockets (ref links) processes)
 
 let found :
-  u32 -> list socket -> ref (list link) -> list process ->
+  option tcp_port -> list socket -> ref (list link) -> list process ->
     look / alloc, fail oom, fs.read, process, state :=
-  | number sockets links processes -> (
+  | wanted sockets links processes -> (
     let known := ports.known sockets links (ref processes);
-    let (chosen, others) := chosen_from number known;
+    let (chosen, others) := chosen_from wanted known;
     let home   := run.home ();
     let folder := memory.folder_in (string.view home);
     let file   := memory.text_in   (string.view folder);
@@ -137,39 +132,43 @@ let found :
     )
   )
 
-let chosen_from : u32 -> list port -> (list port, list port) / alloc, fail oom :=
-  | 0 known -> (known, nil)
-  | number known -> (
+let chosen_from :
+  option tcp_port -> list port -> (list port, list port) / alloc, fail oom :=
+  | none known -> (known, nil)
+  | (some number) known -> (
     let (chosen, others) := list.fold (with_port number) (nil, nil) known;
     (chosen, list.reverse others)
   )
 
 let with_port :
-  u32 -> (list port, list port) -> port -> (list port, list port) / alloc, fail oom :=
+  tcp_port -> (list port, list port) -> port ->
+    (list port, list port) / alloc, fail oom :=
   | number (chosen, others) p when p.number = number -> (cons (p, chosen), others)
   | _ (chosen, others) p -> (chosen, cons (p, others))
 
 // For one port nothing counts as remembered, so it is always asked.
 let asked_at :
-  u32 -> look -> ending / alloc, async, diverge, fail oom, io, net, process, state :=
-  | number l -> (
-    let before := match number with
-      | 0 -> memory.read (string.view l.file)
-      | _ -> nil;
+  option tcp_port -> look ->
+    ending / alloc, async, diverge, fail oom, io, net, process, state :=
+  | wanted l -> (
+    let before := match wanted with
+      | none   -> memory.read (string.view l.file)
+      | some _ -> nil;
     let answers := asking.all ask.page (ref before) (ref l.ports);
-    told number l answers
+    told wanted l answers
   )
 
 // What the file remembers is read once more here, since both views change it.
 let told :
-  u32 -> look -> list ask.answer -> ending / alloc, fail oom, io, process, state :=
-  | 0 _ nil      -> nowhere ()
-  | number _ nil -> unheard number
-  | number l answers -> (
+  option tcp_port -> look -> list ask.answer ->
+    ending / alloc, fail oom, io, process, state :=
+  | none _ nil          -> nowhere ()
+  | (some number) _ nil -> unheard number
+  | wanted l answers -> (
     let seen  := list.zip answers l.ports;
-    let lines := match number with
-      | 0 -> table (ref l.processes) (ref seen)
-      | _ -> details (ref l.others) (ref l.processes) (ref seen);
+    let lines := match wanted with
+      | none   -> table (ref l.processes) (ref seen)
+      | some _ -> details (ref l.others) (ref l.processes) (ref seen);
     let before := memory.read (string.view l.file);
     let next   := memory.renewed (ref before) (ref l.processes) (ref seen);
     match text.equal (string.view l.file) (memory.text_of next) with
@@ -187,7 +186,7 @@ let nowhere : () -> ending / alloc, fail oom :=
     shown (lines, "", memory.nothing ())
   )
 
-let unheard : u32 -> ending / alloc, fail oom :=
+let unheard : tcp_port -> ending / alloc, fail oom :=
   | number -> (
     let digits := label.number number;
     failed (joined (own "nothing listens on port ") (view digits) (own ""))

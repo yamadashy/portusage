@@ -18,13 +18,14 @@ let env.(
   command.(process),
   draft, label,
   label.(own, safe, safe_str, view),
+  lsof.(port_in, tcp_port),
   octets, ports,
   ports.(port),
 )
 
 // One line of the file. outcome is page, or the words for what came instead of one.
 let {pub} entry := (
-  port    : u32,
+  port    : tcp_port,
   pid     : u32,
   started : safe,
   outcome : safe,
@@ -73,9 +74,9 @@ let with_line : list entry -> str -> list entry / alloc, fail oom, state :=
     let (started, rest) := field rest;
     let (outcome, rest) := text.cut "\t" rest |> option.or_value ("", "");
     let (title, _) := field rest;
-    match (u32.parse port, u32.parse pid, outcome) with
+    match (port_in port, u32.parse pid, outcome) with
       | (_, _, "") -> found
-      | (ok port, ok pid, _) -> (
+      | (some port, ok pid, _) -> (
         let new := entry (
           port    := port,
           pid     := pid,
@@ -85,7 +86,7 @@ let with_line : list entry -> str -> list entry / alloc, fail oom, state :=
         );
         cons (new, found)
       )
-      | _                    -> found
+      | _                      -> found
   )
 
 let field : str -> (str, str) :=
@@ -145,10 +146,10 @@ let written :
 
 // A server that has just started may not be ready, so only a page counts then.
 let keeps : ref port -> ref ask.answer -> bool :=
-  | p _ when p.way = 0 -> false
-  | p a -> match label.bare (view p.started) with
-    | "" -> false
-    | _  -> a.page ∨ 29 < p.age
+  | p a -> match (p.way, label.bare (view p.started)) with
+    | (none, _) -> false
+    | (_, "")   -> false
+    | _         -> a.page ∨ 29 < p.age
 
 let with_old :
   ref (list process) -> ref (list (port, ask.answer)) -> string -> ref entry ->

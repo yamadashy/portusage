@@ -19,10 +19,10 @@ let env.(
   wire.(four, loopback, six),
   words,
 )
-let env.lsof.(family, link, socket, v4, v6)
+let env.lsof.(family, link, socket, tcp_port, v4, v6)
 
 let {pub} port := (
-  number  : u32,
+  number  : tcp_port,
   pid     : u32,
   parent  : u32,
   others  : list u32,
@@ -39,13 +39,13 @@ let {pub} port := (
   users   : safe,
   callers : list u32,
   places  : safe,
-  way     : u32,
+  way     : option loopback,
   agent   : agent,
 )
 
 // The addresses and the processes of a port, before anything else is known.
 let bundle := (
-  number : u32,
+  number : tcp_port,
   places : list socket,
   pids   : list u32,
 )
@@ -85,70 +85,99 @@ let is : u32 -> ref u32 -> bool :=
   | wanted n when wanted = n -> true
   | _ _ -> false
 
+// Who is connected to a port, and where it can be reached.
+let traffic := (
+  network : bool,
+  users   : safe,
+  callers : list u32,
+  places  : safe,
+  way     : option loopback,
+)
+
 let described :
   ref (list link) -> ref (list process) -> bundle ->
     port / alloc, fail oom, fs.read, state :=
   | links processes b -> (
-    let first   := oldest processes (ref b.pids);
-    let users   := users_of links processes (ref b.pids) b.number;
-    let callers := callers_of links processes (ref b.pids) b.number;
-    let places  := list.look place_after (nothing ()) (ref b.places);
-    let way     := way_to (ref b.places);
-    let wide    := list.any beyond (ref b.places);
+    let first := oldest processes (ref b.pids);
+    let t     := traffic_of links processes (ref b);
     match find first processes with
-      | none   ->
-        port (
-          number  := b.number,
-          pid     := first,
-          parent  := 0,
-          others  := b.pids,
-          what    := copied (own "unknown"),
-          name    := copied (own "unknown"),
-          script  := nothing (),
-          file    := "",
-          called  := nothing (),
-          project := nothing (),
-          branch  := nothing (),
-          network := wide,
-          age     := 0,
-          started := nothing (),
-          users   := users,
-          callers := callers,
-          places  := places,
-          way     := way,
-          agent   := no_server,
-        )
-      | some p -> (
-        let (project, branch) := home_of p;
-        let what  := whats full  processes (copy_of p.what) (ref b.pids);
-        let name  := whats short processes (copy_of p.name) (ref b.pids);
-        let apart := ¬(p.runtime ∨ 0 < text.byte_len (label.bare (view project)));
-        let agent := match apart with
-          | true  -> no_server
-          | false -> agent_above 30 p.parent processes;
-        port (
-          number  := b.number,
-          pid     := first,
-          parent  := p.parent,
-          others  := b.pids,
-          what    := what,
-          name    := name,
-          script  := copy_of p.script,
-          file    := "${p.file}",
-          called  := copy_of p.called,
-          project := project,
-          branch  := branch,
-          network := wide,
-          age     := p.age,
-          started := copy_of p.started,
-          users   := users,
-          callers := callers,
-          places  := places,
-          way     := way,
-          agent   := agent,
-        )
-      )
+      | none   -> unknown first b t
+      | some p -> served processes p b t
   )
+
+let traffic_of :
+  ref (list link) -> ref (list process) -> ref bundle ->
+    traffic / alloc, fail oom, state :=
+  | links processes b ->
+    traffic (
+      network := list.any beyond (ref b.places),
+      users   := users_of links processes (ref b.pids) b.number,
+      callers := callers_of links processes (ref b.pids) b.number,
+      places  := list.look place_after (nothing ()) (ref b.places),
+      way     := way_to (ref b.places),
+    )
+
+let unknown : u32 -> bundle -> traffic -> port / alloc, fail oom :=
+  | first b t ->
+    port (
+      number  := b.number,
+      pid     := first,
+      parent  := 0,
+      others  := b.pids,
+      what    := copied (own "unknown"),
+      name    := copied (own "unknown"),
+      script  := nothing (),
+      file    := "",
+      called  := nothing (),
+      project := nothing (),
+      branch  := nothing (),
+      network := t.network,
+      age     := 0,
+      started := nothing (),
+      users   := t.users,
+      callers := t.callers,
+      places  := t.places,
+      way     := t.way,
+      agent   := no_server,
+    )
+
+let served :
+  ref (list process) -> ref process -> bundle -> traffic ->
+    port / alloc, fail oom, fs.read, state :=
+  | processes p b t -> (
+    let (project, branch) := home_of p;
+    let what  := names_of full  processes p (ref b.pids);
+    let name  := names_of short processes p (ref b.pids);
+    let agent := starter_of processes p (view project);
+    port (
+      number  := b.number,
+      pid     := p.pid,
+      parent  := p.parent,
+      others  := b.pids,
+      what    := what,
+      name    := name,
+      script  := copy_of p.script,
+      file    := "${p.file}",
+      called  := copy_of p.called,
+      project := project,
+      branch  := branch,
+      network := t.network,
+      age     := p.age,
+      started := copy_of p.started,
+      users   := t.users,
+      callers := t.callers,
+      places  := t.places,
+      way     := t.way,
+      agent   := agent,
+    )
+  )
+
+// Who has started a server. That of a program with neither a project nor a runtime is
+// not looked for.
+let starter_of : ref (list process) -> ref process -> safe_str -> agent :=
+  | processes p project -> match p.runtime ∨ 0 < text.byte_len (label.bare project) with
+    | true  -> agent_above 30 p.parent processes
+    | false -> no_server
 
 // The names of the project and the branch.
 let home_of : ref process -> (safe, safe) / alloc, fail oom, fs.read, state :=
@@ -191,13 +220,19 @@ let older : ref (list process) -> (u32, u32) -> ref u32 -> (u32, u32) :=
     | _ when pid = 0 -> (0, u32 next)
     | _              -> (age, pid)
 
-// Two programs can have one port at different addresses. Then both are named.
-let whats :
-  length -> ref (list process) -> safe -> ref (list u32) -> safe / alloc, fail oom :=
-  | _ _ named nil -> named
-  | how processes named (cons (pid, rest)) -> match find pid processes with
-    | none   -> whats how processes named rest
-    | some p -> whats how processes (with_name (name_as how p) named) rest
+// Two programs can have one port at different addresses. Then both are named, the oldest
+// one first.
+let names_of :
+  length -> ref (list process) -> ref process -> ref (list u32) ->
+    safe / alloc, fail oom :=
+  | how processes p pids ->
+    list.look (with_process how processes) (copied (name_as how p)) pids
+
+let with_process :
+  length -> ref (list process) -> safe -> ref u32 -> safe / alloc, fail oom :=
+  | how processes named pid -> match find (u32 pid) processes with
+    | none   -> named
+    | some p -> with_name (name_as how p) named
 
 let length := (
   | full
@@ -316,20 +351,12 @@ let place_after : safe -> ref socket -> safe / alloc, fail oom, state :=
     with_name (view place) so_far
   )
 
-// 4 or 6 for the address of this computer at which the port can be asked, 4 first, or 0
+// The address of this computer at which the port can be asked, that of IPv4 first, or none
 // if it listens only at one of another kind.
-let way_to : ref (list socket) -> u32 :=
-  | places ->
-    match (list.any reached_by_four places, list.any reached_by_six places) with
-      | (true, _) -> 4
-      | (_, true) -> 6
-      | _         -> 0
-
-let {pub} way : ref port -> option loopback :=
-  | p -> match p.way with
-    | 4 -> some four
-    | 6 -> some six
-    | _ -> none
+let way_to : ref (list socket) -> option loopback :=
+  | places when list.any reached_by_four places -> some four
+  | places when list.any reached_by_six  places -> some six
+  | _                                           -> none
 
 let reached_by_four : ref socket -> bool :=
   | s -> match (s.family, string.view s.host) with

@@ -6,16 +6,25 @@ let env.core.(
   failure.(oom),
   mem.(alloc),
   num.(u32),
-  option.(none, some),
+  option.(none, option, some),
+  proof.(refine),
   result.(err, ok),
   text.(str, string),
 )
 let env.std.(list, list.(cons, list, nil), num.u32, text)
 let env.octets
 
+// The number of a port. A text that is none gives no port, and not one with the number 0.
+let {pub} tcp_port := refine u32 (| n -> 0 < n ∧ n < 65536)
+
+let {pub} port_in : str -> option tcp_port :=
+  | digits -> match u32.parse digits with
+    | ok n when 0 < n ∧ n < 65536 -> some n
+    | _                           -> none
+
 // An address on which a process listens. host is as in *, 127.0.0.1 or [::1].
 let {pub} socket := (
-  port   : u32,
+  port   : tcp_port,
   pid    : u32,
   family : family,
   host   : string,
@@ -29,7 +38,7 @@ let {pub} family := (
 // One end of an open connection, with its own address and that of the other end.
 let {pub} link := (
   pid  : u32,
-  port : u32,
+  port : tcp_port,
   near : string,
   far  : string,
 )
@@ -98,7 +107,7 @@ let fact :
   )
   | _ _ file sockets links processes -> (file, sockets, links, processes)
 
-// A line that is no number stands for no process and no port.
+// A line that is no number stands for no process.
 let number : str -> u32 :=
   | digits -> match u32.parse digits with
     | ok n  -> n
@@ -107,26 +116,27 @@ let number : str -> u32 :=
 let listening : family -> u32 -> str -> list socket -> list socket / alloc, fail oom :=
   | family pid place sockets -> match octets.cut_last ":" place with
     | none -> sockets
-    | some (host, digits) -> (
-      let port := number digits;
-      cons (
-        socket (port := port, pid := pid, family := family, host := "${host}"),
-        sockets,
-      )
-    )
+    | some (host, digits) -> match port_in digits with
+      | none   -> sockets
+      | some n ->
+        cons (
+          socket (port := n, pid := pid, family := family, host := "${host}"),
+          sockets,
+        )
 
 // A socket for both families spells an address of IPv4 as one of IPv6.
 let connected : u32 -> str -> list link -> list link / alloc, fail oom :=
   | pid place links -> match text.cut "->" place with
     | none -> links
-    | some (near, far) -> (
-      let here  := text.replace "[::ffff:127.0.0.1]" "127.0.0.1" near;
-      let there := text.replace "[::ffff:127.0.0.1]" "127.0.0.1" far;
-      let port  := port_of near;
-      cons (link (pid := pid, port := port, near := here, far := there), links)
-    )
+    | some (near, far) -> match port_of near with
+      | none   -> links
+      | some n -> (
+        let here  := text.replace "[::ffff:127.0.0.1]" "127.0.0.1" near;
+        let there := text.replace "[::ffff:127.0.0.1]" "127.0.0.1" far;
+        cons (link (pid := pid, port := n, near := here, far := there), links)
+      )
 
-let port_of : str -> u32 :=
+let port_of : str -> option tcp_port :=
   | place -> match octets.cut_last ":" place with
-    | none             -> 0
-    | some (_, digits) -> number digits
+    | none             -> none
+    | some (_, digits) -> port_in digits

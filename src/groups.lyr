@@ -18,6 +18,7 @@ let env.(
   label.(
     bare, copied, copy_of, joined, nothing, number, own, safe, safe_str, same, view,
   ),
+  lsof.(tcp_port),
   minus, paint,
   paint.(blue, bold, faint, line, plain, purple, yellow),
   ports,
@@ -30,7 +31,7 @@ let env.(
 // compared and never shown. folded says that it shares a line, and mark who
 // has started it.
 let row := (
-  port    : u32,
+  port    : tcp_port,
   project : safe,
   apart   : bool,
   network : bool,
@@ -121,9 +122,11 @@ let with_row :
       name    := copied (name_of seen p a),
       script  := script_of folded p,
       file    := "${p.file}",
-      users   := list.look (with_user processes seen p) (nothing ()) (ref p.callers),
-      folded  := folded,
-      mark    := p.agent,
+      users   := list.look (
+        with_user processes seen (view p.project)
+      ) (nothing ()) (ref p.callers),
+      folded := folded,
+      mark   := p.agent,
     );
     cons (new, so_far)
   )
@@ -159,22 +162,22 @@ let same_script : ref port -> ref port -> bool :=
       ∧ same (view p.project) (view q.project)
       ∧ same_agent p.agent q.agent
 
-// A user that listens itself has the name of its own row, with the project before it if
-// that is another one.
+// A user that listens itself has the name of its own row, with its project before it if
+// that is another one than this.
 let with_user :
-  ref (list process) -> ref (list (port, ask.answer)) -> ref port -> safe -> ref u32 ->
+  ref (list process) -> ref (list (port, ask.answer)) -> safe_str -> safe -> ref u32 ->
     safe / alloc, fail oom :=
-  | processes seen p so_far pid -> (
-    let name := user_named processes seen p (u32 pid);
+  | processes seen project so_far pid -> (
+    let name := user_named processes seen project (u32 pid);
     ports.with_name (view name) so_far
   )
 
 let user_named :
-  ref (list process) -> ref (list (port, ask.answer)) -> ref port -> u32 ->
+  ref (list process) -> ref (list (port, ask.answer)) -> safe_str -> u32 ->
     safe / alloc, fail oom :=
-  | processes seen p pid -> (
-    let paged := row_named pid true  p seen seen;
-    let other := row_named pid false p seen seen;
+  | processes seen project pid -> (
+    let paged := row_named pid true  project seen seen;
+    let other := row_named pid false project seen seen;
     match (bare (view paged), bare (view other)) with
       | ("", "") -> own_name pid processes
       | ("", _)  -> other
@@ -188,21 +191,21 @@ let own_name : u32 -> ref (list process) -> safe / alloc, fail oom :=
 
 // The name of the first row of a process, or of the first one with a page, or "".
 let row_named :
-  u32 -> bool -> ref port -> ref (list (port, ask.answer)) ->
+  u32 -> bool -> safe_str -> ref (list (port, ask.answer)) ->
     ref (list (port, ask.answer)) -> safe / alloc, fail oom :=
   | _ _ _ _ nil -> nothing ()
-  | pid paged p seen (cons ((q, a), rest)) -> (
+  | pid paged project seen (cons ((q, a), rest)) -> (
     match (decide_bool (q.pid = pid), paged ∧ ¬a.page) with
-      | (true, false) -> called_from seen p q a
-      | _             -> row_named pid paged p seen rest
+      | (true, false) -> called_from seen project q a
+      | _             -> row_named pid paged project seen rest
   )
 
 let called_from :
-  ref (list (port, ask.answer)) -> ref port -> ref port -> ref ask.answer ->
+  ref (list (port, ask.answer)) -> safe_str -> ref port -> ref ask.answer ->
     safe / alloc, fail oom :=
-  | seen p q a -> (
+  | seen project q a -> (
     let name := name_of seen q a;
-    match has q.project ∧ ¬(same (view q.project) (view p.project)) with
+    match has q.project ∧ ¬(same (view q.project) project) with
       | true  -> joined (view q.project) (own " ") name
       | false -> copied name
   )
