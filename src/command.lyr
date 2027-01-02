@@ -16,7 +16,7 @@ let env.(
   label,
   label.(own, safe, safe_str, view),
   lsof, octets,
-  octets.(among),
+  octets.(among, among_small),
 )
 
 // agent says that this is Claude Code or Codex itself.
@@ -139,19 +139,8 @@ let named : str -> string -> (string, bool) / alloc, fail oom :=
 // Programs that run what somebody else has written, so that their own name says little.
 let is_runtime : str -> bool :=
   | name ->
-    is_one_of "node bun deno java php perl ruby" name
+    among_small " " "node bun deno java php perl ruby" name
       ∨ octets.here "python" 0 (str.bytes name)
-
-// Whether a word is one of these in small letters, but for its capitals.
-let is_one_of : str -> str -> bool :=
-  | words word -> text.split " " (is_either word) false words
-
-let is_either : str -> bool -> str -> bool :=
-  | word found small -> found ∨ alike word small
-
-let alike : str -> str -> bool :=
-  | word small when str.len word = str.len small -> octets.here small 0 (str.bytes word)
-  | _ _ -> false
 
 let whole : safe_str -> safe_str -> safe_str -> safe / alloc, fail oom :=
   | title script called -> match (label.bare script, label.bare called) with
@@ -173,18 +162,16 @@ let short : safe_str -> str -> safe / alloc, fail oom, state :=
   )
 
 let without_ending : str -> str :=
-  | name -> match path.ending name with
-    | none -> name
-    | some last -> match is_ending last with
-      | true  -> path.stem name
-      | false -> name
+  | name -> match octets.cut_last "." name with
+    | some (front, last) when 0 < str.len front ∧ is_ending last -> front
+    | _                                                          -> name
 
 let is_ending : str -> bool :=
   | word -> among " " "js mjs cjs jsx ts mts cts tsx py pyw rb php pl jar sh lua" word
 
 let is_common : str -> bool :=
   | word ->
-    is_one_of "server index main app start dev cli run serve launch __main__" word
+    among_small " " "server index main app start dev cli run serve launch __main__" word
 
 // The nearest folder above a script that is not there for the build alone. That of a
 // person has their name, so it does not count. left counts bytes, of which each step takes

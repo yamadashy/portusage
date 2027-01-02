@@ -16,7 +16,7 @@ let env.(
   label.(bare, copied, joined, nothing, number, own, safe, safe_str, view),
   lan,
   lsof.(tcp_port),
-  groups, paint,
+  groups, octets, paint,
   paint.(faint, line, plain, style, yellow),
   ports,
   ports.(port),
@@ -123,7 +123,7 @@ let with_url :
     line / alloc, fail oom :=
   | _ _ _ _ url _ so_far when str.len (bare url) = 0 -> so_far
   | colors room wide name url mark so_far -> (
-    let opens := colors ∧ text.has "://" (bare url);
+    let opens := colors ∧ octets.has "://" (bare url);
     let room  := match opens with
       | true  -> room
       | false -> 0;

@@ -28,7 +28,7 @@ let {pub} page_of :
   | host scheme port far -> (
     let served := string.view far.served;
     match str.slice 0 (place_of 6 port served) served with
-      | ok front when text.has "\"Handlers\": {" front -> published front served
+      | ok front when octets.has "\"Handlers\": {" front -> published front served
       | _ -> (here host scheme port (string.view far.cards), false)
   )
 
@@ -44,7 +44,7 @@ let published : str -> str -> (safe, bool) / alloc, fail oom, state :=
     let (rest, path) := name_in front;
     let (_, host) := name_in (octets.before_last "\"handlers\"" rest);
     let open   := "\"${host}\": true";
-    let public := text.has (string.view open) served;
+    let public := octets.has (string.view open) served;
     let path   := label.clean (octets.without "/" path);
     (
       label.joined (own "https://") (

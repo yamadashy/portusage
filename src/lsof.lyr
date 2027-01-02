@@ -18,9 +18,9 @@ let env.octets
 let {pub} tcp_port := refine u32 (| n -> 0 < n ∧ n < 65536)
 
 let {pub} port_in : str -> option tcp_port :=
-  | digits -> match u32.parse digits with
-    | ok n when 0 < n ∧ n < 65536 -> some n
-    | _                           -> none
+  | digits -> match octets.number_in digits with
+    | some n when 0 < n ∧ n < 65536 -> some n
+    | _                             -> none
 
 // An address on which a process listens. host is as in *, 127.0.0.1 or [::1].
 let {pub} socket := (
@@ -109,9 +109,9 @@ let fact :
 
 // A line that is no number stands for no process.
 let number : str -> u32 :=
-  | digits -> match u32.parse digits with
-    | ok n  -> n
-    | err _ -> 0
+  | digits -> match octets.number_in digits with
+    | some n -> n
+    | none   -> 0
 
 let listening : family -> u32 -> str -> list socket -> list socket / alloc, fail oom :=
   | family pid place sockets -> match octets.cut_last ":" place with
@@ -126,15 +126,19 @@ let listening : family -> u32 -> str -> list socket -> list socket / alloc, fail
 
 // A socket for both families spells an address of IPv4 as one of IPv6.
 let connected : u32 -> str -> list link -> list link / alloc, fail oom :=
-  | pid place links -> match text.cut "->" place with
+  | pid place links -> match octets.cut "->" place with
     | none -> links
     | some (near, far) -> match port_of near with
       | none   -> links
       | some n -> (
-        let here  := text.replace "[::ffff:127.0.0.1]" "127.0.0.1" near;
-        let there := text.replace "[::ffff:127.0.0.1]" "127.0.0.1" far;
+        let (here, there) := (by_four near, by_four far);
         cons (link (pid := pid, port := n, near := here, far := there), links)
       )
+
+let by_four : str -> string / alloc, fail oom :=
+  | place -> match text.drop_start "[::ffff:127.0.0.1]" place with
+    | some rest -> "127.0.0.1${rest}"
+    | none      -> "${place}"
 
 let port_of : str -> option tcp_port :=
   | place -> match octets.cut_last ":" place with

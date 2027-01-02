@@ -7,15 +7,14 @@ let env.core.(
   effect.(fail, state),
   failure.(oom),
   mem.(alloc, arena, mut, ref),
-  num.(u32, u64),
+  num.(u32),
   option.(none, option, some),
-  result.(ok, result),
+  result.(err, ok),
   text.(bytes, str, string),
   universe.(type),
 )
 let env.std.(
-  num.(hexadecimal),
-  parse, text, text.builder,
+  num.u32, text, text.builder,
   text.builder.(builder),
   text.characters, text.grapheme, text.utf8,
 )
@@ -57,10 +56,6 @@ let {pub} copied : safe_str -> safe / alloc, fail oom :=
 // Texts behind each other, with nothing between them.
 let {pub} joined : safe_str -> safe_str -> safe_str -> safe / alloc, fail oom :=
   | a b c -> safe (text := "${a.text}${b.text}${c.text}",)
-
-let {pub} joined_four :
-  safe_str -> safe_str -> safe_str -> safe_str -> safe / alloc, fail oom :=
-  | a b c d -> safe (text := "${a.text}${b.text}${c.text}${d.text}",)
 
 // A host with a port, and how to open it in a browser unless that is "". It is "" without a
 // host.
@@ -119,31 +114,30 @@ let without_entities : str -> string / alloc, fail oom, state :=
   | source -> (
     let desk := arena 40000;
     let out  := mut (builder.empty_in desk);
-    let _    := text.split "&" (spelled out) true source;
+    spelled (str.len source) source out;
     builder.text out
   )
 
-// Each part but the first one stands behind a &.
-let spelled : mut builder -> bool -> str -> bool / alloc, fail oom, state :=
-  | out true part  -> (
-    builder.add part out;
-    false
-  )
-  | out false part -> (
-    match entity part with
-      | some (code, after) -> (
-        builder.add_char code out;
-        builder.add after out
-      )
-      | none -> (
-        builder.add "&"  out;
-        builder.add part out
-      );
-    false
-  )
+// left counts bytes, as above.
+let spelled : u32 -> str -> mut builder -> () / alloc, fail oom, state :=
+  | left source out -> match octets.cut "&" source with
+    | some (front, rest) when 0 < left -> (
+      builder.add front out;
+      let after := match entity rest with
+        | some (code, after) -> (
+          builder.add_char code out;
+          after
+        )
+        | none -> (
+          builder.add "&" out;
+          rest
+        );
+      spelled (left - 1) after out
+    )
+    | _                                -> builder.add source out
 
 let entity : str -> option (u32, str) / alloc, fail oom :=
-  | rest -> match text.cut ";" rest with
+  | rest -> match octets.cut ";" rest with
     | some (name, after) when str.len name < 10 -> (
       match named name with
         | 0    -> none
@@ -157,10 +151,10 @@ let named : str -> u32 / alloc, fail oom :=
     | some digits -> numbered digits
     | none -> (
       let front := "\n${name} ";
-      match text.cut (string.view front) names with
+      match octets.cut (string.view front) names with
         | none -> 0
-        | some (_, rest) -> match text.cut "\n" rest with
-          | some (code, _) -> code_in (parse.natural 1114111 code)
+        | some (_, rest) -> match octets.cut "\n" rest with
+          | some (code, _) -> numbered code
           | none           -> 0
     )
 
@@ -194,14 +188,14 @@ let names : str := """
 
 let numbered : str -> u32 :=
   | digits -> match text.drop_start "x" digits with
-    | some rest -> code_in (parse.based hexadecimal 1114111 rest)
+    | some rest -> code_in (octets.hexadecimal_in rest)
     | none -> match text.drop_start "X" digits with
-      | some rest -> code_in (parse.based hexadecimal 1114111 rest)
-      | none      -> code_in (parse.natural 1114111 digits)
+      | some other -> code_in (octets.hexadecimal_in other)
+      | none       -> code_in (octets.number_in digits)
 
-let code_in : result u64 parse.problem -> u32 :=
-  | ok n when n < 1114112 -> u32 n
-  | _                     -> 0
+let code_in : option u32 -> u32 :=
+  | some n when n < 1114112 -> n
+  | _                       -> 0
 
 // Where the reader is: in the text or within a sequence for the terminal.
 let mode := (

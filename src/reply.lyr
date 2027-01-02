@@ -43,9 +43,9 @@ let {pub} worth : bytes -> u32 :=
       | false -> 1
       | true  -> match field "\ncontent-length:" body data with
         | ""     -> most
-        | digits -> match u32.parse digits with
-          | ok n when n < most -> body + n
-          | _                  -> most
+        | digits -> match octets.number_in digits with
+          | some n when n < most -> body + n
+          | _                    -> most
 
 // Whether these bytes, or as many as there are, start an answer of HTTP.
 let speaks_http : bytes -> bool :=
@@ -180,9 +180,9 @@ let server_in : u32 -> bytes -> safe / alloc, fail oom, state :=
 
 // 0 for a status that is no number.
 let status_of : bytes -> u32 :=
-  | data -> match u32.parse (as_text (part 9 12 data)) with
-    | ok n  -> n
-    | err _ -> 0
+  | data -> match octets.number_in (as_text (part 9 12 data)) with
+    | some n -> n
+    | none   -> 0
 
 let word : content -> safe_str :=
   | html    -> own "HTML"
@@ -221,7 +221,7 @@ let sends : u32 -> bool :=
   | _   -> false
 
 let without_mark : str -> str :=
-  | place -> match text.cut "#" place with
+  | place -> match octets.cut "#" place with
     | some (front, _) -> front
     | none            -> place
 
@@ -237,7 +237,7 @@ let within : u32 -> str -> str -> target / alloc, fail oom :=
 
 let behind_host : u32 -> str -> target / alloc, fail oom :=
   | port place -> (
-    let (host, path) := match text.cut "/" place with
+    let (host, path) := match octets.cut "/" place with
       | some found -> found
       | none       -> (place, "");
     match is_own port host with
@@ -263,33 +263,25 @@ let beside : str -> str -> target / alloc, fail oom :=
   | _ place when text.starts "/" place -> goes "${place}"
   | path place -> (
     let front := before_query path;
-    match (text.starts "?" place, text.has ":" (before_query place)) with
-      | (true, _) -> goes "${front}${place}"
-      | (_, true) -> leaves
+    match (text.starts "?" place, octets.cut ":" (before_query place)) with
+      | (true, _)   -> goes "${front}${place}"
+      | (_, some _) -> leaves
       | _ -> match octets.cut_last "/" front with
         | some (above, _) -> goes "${above}/${place}"
         | none            -> goes "/${place}"
   )
 
 let before_query : str -> str :=
-  | place -> match text.cut "?" place with
+  | place -> match octets.cut "?" place with
     | some (front, _) -> front
     | none            -> place
 
 // The path goes into the next request, so a blank or a line break must not be in it.
 let sendable : target -> target :=
   | goes path -> (
-    match visible 0 (str.bytes (string.view path)) with
+    match octets.visible 0 (str.bytes (string.view path)) with
       | true  -> goes path
       | false -> leaves
   )
   | stays     -> stays
   | leaves    -> leaves
-
-let visible : u32 -> bytes -> bool :=
-  | at data when at < slice.len data -> (
-    match 32 < data[at] ∧ data[at] < 127 with
-      | true  -> visible (at + 1) data
-      | false -> false
-  )
-  | _ _ -> true

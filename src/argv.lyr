@@ -15,7 +15,8 @@ let env.core.(
   text.(bytes, str, string),
   universe.(type),
 )
-let env.std.(fs.path, list, list.(cons, list, nil), num.u32, text, text.ascii, vec)
+let env.std.(fs.path, list, list.(cons, list, nil), num.u32, text, vec)
+let env.octets
 let env.octets.(among)
 
 // The path itself if a file is there, and none if not. This is all that this file can
@@ -74,24 +75,30 @@ let line_of : str -> line / alloc, fail oom :=
 let word : str -> (str, str) :=
   | line -> (
     let line := text.trim_start line;
-    match text.cut " " line with
+    match octets.cut " " line with
       | some found -> found
       | none       -> (line, "")
   )
 
 let number : str -> u32 :=
-  | digits -> match u32.parse digits with
-    | ok n  -> n
-    | err _ -> 0
+  | digits -> match octets.number_in digits with
+    | some n -> n
+    | none   -> 0
 
 // 06-19:14:44, 03:41:55 or 15:03, in seconds.
-let seconds : str -> u32 / alloc, fail oom :=
-  | age -> match text.cut "-" age with
+let seconds : str -> u32 :=
+  | age -> match octets.cut "-" age with
     | some (days, rest) -> number days * 86400 + clock rest
     | none              -> clock age
 
 let clock : str -> u32 :=
-  | age -> text.split ":" (| (sum : u32) (part : str) -> sum * 60 + number part) 0 age
+  | age -> sixties (str.len age) 0 age
+
+let sixties : u32 -> u32 -> str -> u32 :=
+  | left sum age -> match octets.cut ":" age with
+    | some (part, rest) when 0 < left ->
+      sixties (left - 1) (sum * 60 + number part) rest
+    | _                               -> sum * 60 + number age
 
 // The name of the program as its first argument has it. A shell has a - there.
 let {pub} first_name : ref line -> string / alloc, fail oom :=
@@ -103,14 +110,19 @@ let {pub} first_name : ref line -> string / alloc, fail oom :=
       | none       -> "${name}"
   )
 
+let has : str -> str -> bool :=
+  | word whole -> match octets.cut word whole with
+    | some _ -> true
+    | none   -> false
+
 // The name of the outermost app in the path of the program, or "".
 let {pub} app_of : str -> ref line -> string / alloc, fail oom, existing, state :=
   | folder line -> app_in folder (string.view line.words)
 
 let app_in : str -> str -> string / alloc, fail oom, existing, state :=
-  | folder command when text.starts "/" command ∧ text.has ".app/" command -> (
+  | folder command when text.starts "/" command ∧ has ".app/" command -> (
     let (program, _) := program_of folder command;
-    match text.cut ".app/" (string.view program) with
+    match octets.cut ".app/" (string.view program) with
       | some (front, _) -> "${path.name front}"
       | none            -> ""
   )
@@ -184,7 +196,7 @@ let behind_value :
 let module_in : str -> option (string, str) / alloc, fail oom :=
   | line -> (
     let name := first_word line;
-    match is_module name with
+    match octets.visible 0 (str.bytes name) with
       | true  -> some ("${name}", behind (str.len name) line)
       | false -> none
   )
@@ -209,18 +221,6 @@ let kind_of : str -> argument :=
   | word when text.starts "-" word -> flag
   | _                              -> operand
 
-let is_module : str -> bool :=
-  | name -> match ascii.span in_module name with
-    | (_, "") -> true
-    | _       -> false
-
-let in_module : ascii.class -> bool :=
-  | ascii.lower_letter -> true
-  | ascii.upper_letter -> true
-  | ascii.digit        -> true
-  | ascii.mark         -> true
-  | _                  -> false
-
 // The value of --name, up to the next blank, or "".
 let name_in : str -> str :=
   | "${_} --name${later}" -> match later with
@@ -230,7 +230,7 @@ let name_in : str -> str :=
   | _                     -> ""
 
 let first_word : str -> str :=
-  | line -> match text.cut " " line with
+  | line -> match octets.cut " " line with
     | some (first, _) -> first
     | none            -> line
 
@@ -265,7 +265,7 @@ let next_blank : u32 -> bytes -> u32 :=
 let real : str -> str -> option string / alloc, existing, fail oom, state :=
   | folder front -> match existing (path.join front folder) with
     | some found -> some found
-    | none -> match text.has "M-" front with
+    | none -> match has "M-" front with
       | true  -> existing (path.join (string.view (unspelled front)) folder)
       | false -> none
 

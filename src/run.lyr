@@ -113,9 +113,8 @@ let {pub} written :
 let silent : safe_str -> u32 -> safe / alloc, fail oom :=
   | name status -> (
     let digits := label.number status;
-    label.joined_four name (own " ended with ") (view digits) (
-      own " and did not say why"
-    )
+    let front  := joined name (own " ended with ") (view digits);
+    joined (view front) (own " and did not say why") (own "")
   )
 
 // What the page of one port needs to know of how other devices reach it: ask ifconfig, and
