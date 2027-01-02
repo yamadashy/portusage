@@ -15,8 +15,8 @@ let env.core.(
 )
 let env.std.(
   host.(
-    command, program, reason, request, request_words, variable, with_argument,
-    with_input_from, with_variable
+    command, program, reason, request, request_parts, request_words, variable,
+    with_argument, with_input_from, with_variable,
   ),
   fs,
   list.(list),
@@ -94,7 +94,8 @@ let text_of_ps : () -> result argv.output string / alloc, async, fail oom, proce
 let text_of_lsof : () -> result string u32 / alloc, async, fail oom, process :=
   | () -> (
     let asking := files ();
-    match run_command (request 2 asking) asking.parts (request_words asking) with
+    let (how, count) := (request 2 asking, request_parts asking);
+    match run_command how count (request_words asking) with
       | ok (_, text) -> ok text
       | err cause    -> err cause
   )
