@@ -28,7 +28,7 @@ Build the Lyren compiler at the commit that Portusage was tried with:
 ```sh
 git clone https://github.com/lyren-lang/lyren.git
 cd lyren
-git checkout 4c0084209669498a24f3b771354b2ebb0b6150af1c0a643f075f87557af56fe7
+git checkout 0881c076c1855a13fe444366a1892a2eed99cb70ce0f748e1a1ff7e3cfddac81
 ./x boot
 lyr=$(cat .work/boot-path)
 cd ..

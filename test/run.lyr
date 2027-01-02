@@ -18,7 +18,7 @@ let env.std.(
   fs, fs.path,
   host.(
     argument, command, exit, failure, in_directory, print, program, success, warn,
-    with_argument, with_input_from, with_output_to
+    with_argument, with_error_taken,
   ),
   list,
   list.(cons, list, nil),
@@ -44,7 +44,7 @@ let steps : str := """
 
 let modules :
   str :=
-  "minus.lyr octets.lyr label.lyr title.lyr words.lyr paint.lyr flow.lyr git.lyr lsof.lyr reply.lyr ask.lyr argv.lyr command.lyr ports.lyr memory.lyr asking.lyr detail.lyr groups.lyr"
+  "minus.lyr octets.lyr label.lyr title.lyr words.lyr paint.lyr flow.lyr git.lyr lsof.lyr reply.lyr ask.lyr argv.lyr command.lyr run.lyr ports.lyr memory.lyr asking.lyr detail.lyr groups.lyr"
 
 // The folder of the test. Who makes it runs, and a second run waits until it is gone.
 let top : str := "/private/tmp/portusage-test"
@@ -164,17 +164,15 @@ let words_for : str -> str -> option str / diverge :=
       | (first, words) when text.equal first name -> some words
       | _                                         -> words_for name rest
 
-// The compiler writes its errors to the error stream, which a command cannot catch. So
-// script gives it a terminal for both.
 let is_refused : ref string -> str -> bool / alloc, async, diverge, fail oom, process :=
   | lyr file -> (
-    let words := "-q /dev/null ${lyr} build ${file} --out .work/refused";
-    let build := program "/usr/bin/script" |> with_words (string.view words);
-    match process.output (build |> with_input_from "/dev/null") with
+    let words := "build ${file} --out .work/refused";
+    let build := program lyr |> with_words (string.view words);
+    match process.output (with_error_taken build) with
       | err _    -> false
       | ok ended -> match words_for (path.name file) refused with
         | none      -> false
-        | some said -> 0 < ended.status ∧ only_error said (string.view ended.text)
+        | some said -> 0 < ended.status ∧ only_error said (string.view ended.error)
   )
 
 // Whether this error is there and no other one.
@@ -198,19 +196,17 @@ let whole :
     | true  -> in_folder "${number}0"
     | false -> whole (number + 1)
 
-// Whether nobody listens at these ports. The output of lsof goes to a file, since
-// process.output gives an empty text for it.
-let is_free : u32 -> bool / alloc, async, diverge, fail oom, fs.read, process :=
+// Whether nobody listens at these ports.
+let is_free : u32 -> bool / alloc, async, diverge, fail oom, process :=
   | number -> (
-    let used := "${top}/used";
-    let all  := program "/usr/sbin/lsof" |> with_words "-nP -iTCP -sTCP:LISTEN";
-    runs (all |> with_output_to used);
-    match fs.read_to_string used with
+    let all := program "/usr/sbin/lsof" |> with_words "-nP -iTCP -sTCP:LISTEN";
+    match process.output all with
       | err _    -> false
-      | ok lines -> (
+      | ok ended -> (
         let front := ":${number}";
-        text.has "LISTEN" (string.view lines)
-          ∧ ¬(text.lines (with_use (string.view front)) false (string.view lines))
+        let lines := string.view ended.text;
+        text.has "LISTEN" lines
+          ∧ ¬(text.lines (with_use (string.view front)) false lines)
       )
   )
 

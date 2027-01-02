@@ -71,7 +71,7 @@ let main :
 
 let answered :
   option string -> option string ->
-    ending / alloc, async, diverge, fail oom, fs.read, net, process, state :=
+    ending / alloc, async, diverge, fail oom, fs.read, io, net, process, state :=
   | none _               -> looked 0
   | (some "--help") none -> shown ("${help}", "", "")
   | (some word)     none -> asked (u32.parse (string.view word))
@@ -79,7 +79,7 @@ let answered :
 
 let asked :
   result u32 problem ->
-    ending / alloc, async, diverge, fail oom, fs.read, net, process, state :=
+    ending / alloc, async, diverge, fail oom, fs.read, io, net, process, state :=
   | ok n when 0 < n ∧ n < 65536 -> looked n
   | _                           -> misused
 
@@ -97,7 +97,7 @@ let printed : string -> exit / io :=
 // Look at all ports, or at one if there is a number. What the file of answers has is read
 // for both, since both change it.
 let looked :
-  u32 -> ending / alloc, async, diverge, fail oom, fs.read, net, process, state :=
+  u32 -> ending / alloc, async, diverge, fail oom, fs.read, io, net, process, state :=
   | number -> match run.snapshot () with
     | err cause -> failed cause
     | ok (sockets, links, processes) -> (
@@ -126,7 +126,7 @@ let needed : string -> str -> str -> string :=
 let seen_at :
   u32 -> ref (list memory.entry) -> list port -> ref (list process) ->
     (string, list (port, ask.answer))
-      / alloc, async, diverge, fail oom, net, process, state :=
+      / alloc, async, diverge, fail oom, io, net, process, state :=
   | 0 _ nil _ -> ("No TCP port is listening.\n", nil)
   | 0 before known processes -> (
     let answers := asking.all ask.page before (ref known);
@@ -139,7 +139,7 @@ let seen_at :
     | none -> ("nothing listens on port ${number}", nil)
     | some (text, seen) -> (
       text,
-      list.zip (cons (seen, nil)) (list.filter (is_port number) known)
+      list.zip (cons (seen, nil)) (list.filter (is_port number) known),
     )
 
 let is_port : u32 -> ref port -> bool :=

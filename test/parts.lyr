@@ -5,12 +5,13 @@ let env.core.(
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, ref),
-  num.(u32),
+  num.(u8, u32),
   option.(none, some),
+  result.(err, ok),
   text.(bytes, str, string),
 )
 let env.std.(
-  host.(exit),
+  host.(exit, finished),
   list,
   list.(cons, list, nil),
   testing.(expect, it, suite),
@@ -19,7 +20,7 @@ let env.std.(
 let env.(
   ask, argv, command,
   argv.(existing),
-  label, lsof, memory, ports, reply, title, words
+  label, lsof, memory, ports, reply, run, title, words,
 )
 
 let main :=
@@ -30,6 +31,7 @@ let main :=
     lengths ()
     redirects ()
     sockets ()
+    endings ()
     processes ()
     commands ()
     agents ()
@@ -286,6 +288,30 @@ let named : str := """
 
   """
 
+// What counts as the output of lsof, and what to say without one.
+let endings :=
+  | () -> (
+    with it "takes the output of a program that has ended"
+      expect (written 0 "p1\n" "") "p1\n"
+      expect (written 0 "p1\n" "a warning") "p1\n"
+      expect (written 1 "p1\n" "") "p1\n";
+    with it "says why a program has failed in one line"
+      expect (
+        written 1 "" "lsof: no\u{1b}[2J way\nlsof 4.91\n"
+      ) "lsof failed: lsof: no way"
+      expect (written 2   "p1\n" "no way") "lsof failed: no way"
+      expect (written 0   ""     "")       "lsof ended with 0 and did not say why"
+      expect (written 137 "p1\n" "\n")     "lsof ended with 137 and did not say why"
+  )
+
+let written : u8 -> str -> str -> string / alloc, fail oom, state :=
+  | status words errors -> (
+    let ended := finished (status := status, text := "${words}", error := "${errors}");
+    match run.written "lsof" ended with
+      | ok text   -> text
+      | err cause -> cause
+  )
+
 let processes :=
   | () -> (
     let (_, _, known) := lsof.read named;
@@ -353,11 +379,15 @@ let commands :=
     expect (ran "web.js s3cret --name=cart b") "web.js cart, web, /code/web.js"
     expect (ran "web.js --names s3cret")       "web.js, web, /code/web.js"
     expect (ran "web.js --names x --name y")   "web.js y, web, /code/web.js"
-    expect (ran "--inspect web.js")        "web.js, web, /code/web.js"
+    expect (ran "web.js --names x --name")     "web.js, web, /code/web.js"
+    expect (ran "--inspect web.js") "web.js, web, /code/web.js"
     expect (ran "-r tools/hook.js web.js") "web.js, web, /code/web.js"
-    expect (ran "-e s3cret web.js")        "node, node, "
-    expect (ran "s3cret web.js") "web.js, web, /code/web.js"
-    expect (ran "tools/run me")  "run me, run me, /code/tools/run me"
+    expect (ran "-r  tools/hook.js  web.js --name a") "web.js a, web, /code/web.js"
+    expect (ran "-r tools/hook.js") "node, node, "
+    expect (ran "--inspect")        "node, node, "
+    expect (ran "-e s3cret web.js") "node, node, "
+    expect (ran "s3cret web.js")    "web.js, web, /code/web.js"
+    expect (ran "tools/run me")     "run me, run me, /code/tools/run me"
     expect (
       ran "apps/search/src/index.ts"
     ) "index.ts, search, /code/apps/search/src/index.ts"
