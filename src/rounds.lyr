@@ -117,7 +117,7 @@ let heard :
     let file    := memory.text_in (string.view folder);
     let before  := memory.read    (string.view file);
     let answers := asking.all ask.page (ref before) (ref new);
-    list.zip answers new
+    asking.paired new answers
   )
 
 // The lines go out before anything else happens.
