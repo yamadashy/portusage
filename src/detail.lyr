@@ -11,24 +11,28 @@ let env.core.(
 let env.std.(list, list.(cons, list, nil), text)
 let env.(ask, command.(process), label, minus, ports, ports.(port), words)
 
+// Each line goes behind those before it at once. If many texts wait for the last one, the
+// build cuts the functions of the whole program into small parts, for 30 KB of code.
 let {pub} shown :
   ref (list port) -> ref (list process) -> ref port -> ref ask.answer ->
     string / alloc, fail oom :=
-  | all processes p seen -> (
-    let first  := page_lines p seen;
-    let second := process_lines all processes p;
-    let third  := address_lines p seen;
-    "${p.number}  ${p.what}\n\n${first}${second}${third}"
-  )
+  | all processes p seen ->
+    "${p.number}  ${p.what}\n\n"
+      |> with_page p seen
+      |> with_process all processes p
+      |> with_address p seen
 
-let page_lines : ref port -> ref ask.answer -> string / alloc, fail oom :=
-  | p seen -> (
-    let url := match string.view seen.scheme with
+let with_page : ref port -> ref ask.answer -> string -> string / alloc, fail oom :=
+  | p seen so_far -> (
+    let page := label.fit 160 (in_words seen);
+    let url  := match string.view seen.scheme with
       | "" -> ""
       | s  -> "${s}://localhost:${p.number}/";
-    let page  := label.fit 160 (in_words seen);
-    let front := "${line "page" (string.view page)}${line "open" (string.view url)}";
-    "${front}${line "project" (string.view p.project)}${line "branch" (string.view p.branch)}"
+    so_far
+      |> line "page" (string.view page)
+      |> line "open" (string.view url)
+      |> line "project" (string.view p.project)
+      |> line "branch" (string.view p.branch)
   )
 
 let in_words : ref ask.answer -> str :=
@@ -37,34 +41,38 @@ let in_words : ref ask.answer -> str :=
     | (true, "")    -> "a page without a title"
     | (true, title) -> title
 
-let process_lines :
-  ref (list port) -> ref (list process) -> ref port -> string / alloc, fail oom :=
-  | all processes p -> (
-    let pids    := list.look number_after "" (ref p.others);
-    let start   := "${p.started}, ${words.age p.age} ago";
-    let parents := chain 30 processes "" p.parent;
-    let same    := list.look (same_process p) "" all;
-    let beside  := list.look (same_moment  p) "" all;
-    let front   :=
-      "${line "pid" (string.view pids)}${line "started" (string.view start)}";
-    let mid := "${front}${line "started by" (string.view parents)}";
-    "${mid}${line "also has" (string.view same)}${line "started with" (string.view beside)}"
+let with_process :
+  ref (list port) -> ref (list process) -> ref port -> string ->
+    string / alloc, fail oom :=
+  | all processes p so_far -> (
+    let age := words.age p.age;
+    so_far
+      |> owned "pid" (list.look number_after "" (ref p.others))
+      |> owned "started" "${p.started}, ${age} ago"
+      |> owned "started by" (chain 30 processes "" p.parent)
+      |> owned "also has" (list.look (same_process p) "" all)
+      |> owned "started with" (list.look (same_moment p) "" all)
   )
 
-let address_lines : ref port -> ref ask.answer -> string / alloc, fail oom :=
-  | p seen -> (
-    let front :=
-      "${line "listens at" (string.view p.places)}${line "scope" (words.scope p.network)}";
-    "${front}${line "used by" (words.or_dash (string.view p.users))}${line "server" (string.view seen.server)}"
-  )
+let with_address : ref port -> ref ask.answer -> string -> string / alloc, fail oom :=
+  | p seen so_far ->
+    so_far
+      |> line "listens at" (string.view p.places)
+      |> line "scope" (words.scope p.network)
+      |> line "used by" (words.or_dash (string.view p.users))
+      |> line "server" (string.view seen.server)
 
 // A fact that is not there has no line.
-let line : str -> str -> string / alloc, fail oom :=
-  | _ "" -> ""
-  | name value -> (
+let line : str -> str -> string -> string / alloc, fail oom :=
+  | _ "" so_far -> so_far
+  | name value so_far -> (
     let gap := text.repeat (minus.or_0 13 (str.len name)) " ";
-    "  ${name}${gap}${value}\n"
+    "${so_far}  ${name}${gap}${value}\n"
   )
+
+// The same for a text that was made for it.
+let owned : str -> string -> string -> string / alloc, fail oom :=
+  | name value so_far -> line name (string.view value) so_far
 
 let number_after : string -> ref u32 -> string / alloc, fail oom :=
   | "" n     -> "${u32 n}"
