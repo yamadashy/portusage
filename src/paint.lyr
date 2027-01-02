@@ -157,12 +157,12 @@ let {pub} heading : bool -> safe_str -> line -> line / alloc, fail oom :=
   )
 
 // A code in half blocks, each of them two squares. It brings its own black and white, so
-// that a dark terminal shows it as a light one does. With its edge it is 33 squares wide.
+// that a dark terminal shows it as a light one does.
 let {pub} squares : qr.code -> line -> line / alloc, fail oom :=
   | c so_far -> strips c 0 so_far
 
 let strips : qr.code -> u32 -> line -> line / alloc, fail oom :=
-  | c y so_far when y < 33 -> (
+  | c y so_far when y < 41 ∧ y < qr.wide c -> (
     let strip := blocks c y 0 "";
     strips c (y + 2) (
       line (
@@ -174,7 +174,7 @@ let strips : qr.code -> u32 -> line -> line / alloc, fail oom :=
   | _ _ so_far -> so_far
 
 let blocks : qr.code -> u32 -> u32 -> string -> string / alloc, fail oom :=
-  | c y x so_far when x < 33 -> (
+  | c y x so_far when x < 41 ∧ x < qr.wide c -> (
     let block := match (qr.is_dark c x y, qr.is_dark c x (y + 1)) with
       | (true, true)   -> "█"
       | (true, false)  -> "▀"
