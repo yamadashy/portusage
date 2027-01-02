@@ -14,13 +14,16 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(
-  host.(command, program, reason, variable, with_argument, with_variable),
+  host.(
+    command, finished, program, reason, variable, with_argument, with_error_taken,
+    with_variable,
+  ),
   fs,
   list.(list),
-  process, terminal,
+  process, terminal, text,
   terminal.(error, extent, input, output),
 )
-let env.(argv, argv.(existing), command, lsof)
+let env.(argv, argv.(existing), command, label, lsof)
 
 // All TCP sockets, and with them the working directory of each process. One start for
 // both takes less time than one after the other. The language makes lsof print a name
@@ -53,8 +56,8 @@ let {pub} snapshot :
     let first  := future (text_of_ps   ());
     let second := future (text_of_lsof ());
     match (join (first, second)).await with
-      | (_, err cause) -> err "lsof did not start: ${cause}"
-      | (err cause, _) -> err "ps did not start: ${cause}"
+      | (_, err cause) -> err cause
+      | (err cause, _) -> err cause
       | (ok commands, ok open) -> match lsof.read (string.view open) with
         | (sockets, links, known) -> (
           let processes := with on_disk
@@ -72,15 +75,39 @@ let on_disk : (() -> a / (existing, state, e)) -> a / (fs.read, state, e) :=
   )
   | x -> x
 
-let text_of_ps : () -> result argv.output string / alloc, async, fail oom, process :=
-  | () -> match process.output (family ()) with
-    | ok ended  -> ok (argv.sealed ended.text)
-    | err cause -> err (reason cause)
+let text_of_ps :
+  () -> result argv.output string / alloc, async, fail oom, process, state :=
+  | () -> match text_of "ps" (family ()) with
+    | ok text   -> ok (argv.sealed text)
+    | err cause -> err cause
 
-let text_of_lsof : () -> result string string / alloc, async, fail oom, process :=
-  | () -> match process.output (files ()) with
-    | ok ended  -> ok ended.text
-    | err cause -> err (reason cause)
+let text_of_lsof :
+  () -> result string string / alloc, async, fail oom, process, state :=
+  | () -> text_of "lsof" (files ())
+
+let text_of :
+  str -> command -> result string string / alloc, async, fail oom, process, state :=
+  | name start -> match process.output (with_error_taken start) with
+    | ok ended  -> written name ended
+    | err cause -> err "${name} did not start: ${reason cause}"
+
+// The output of a program that has ended, or why there is none. lsof ends with 1 also if
+// this Mac has no TCP socket, so only a larger number or an empty output is a failure.
+// Errors can name files, so only their first line is shown.
+let {pub} written : str -> finished -> result string string / alloc, fail oom, state :=
+  | _ ended when ended.status < 2 ∧ 0 < str.len (string.view ended.text) ->
+    ok ended.text
+  | name ended -> (
+    let said := label.clean (first_line (string.view ended.error));
+    match string.view said with
+      | ""    -> err "${name} ended with ${ended.status} and did not say why"
+      | words -> err "${name} failed: ${words}"
+  )
+
+let first_line : str -> str :=
+  | said -> match text.cut "\n" said with
+    | some (line, _) -> line
+    | none           -> said
 
 // The columns of the terminal, or none without one. In portusage | less the output is a
 // pipe, and the errors and the input still belong to the terminal. Less than 40 columns

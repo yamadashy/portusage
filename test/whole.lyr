@@ -781,6 +781,7 @@ let details :
       yes (text.has "a" (string.view (asked top base 16)))
     ) "no";
     wrong_ports top base;
+    failures top base;
     leaks top
   )
 
@@ -877,6 +878,28 @@ let about :
     string / alloc, async, diverge, fail oom, process :=
   | top base word ->
     told (alone (portusage top base "${top}/home" "" |> with_argument word))
+
+// A sandbox lets the real lsof look at no process, or starts one of the two programs not
+// at all.
+let failures :
+  ref string -> ref string ->
+    () / alloc, async, diverge, fail oom, fs.write, io, process :=
+  | top base -> (
+    check top "says why lsof has failed" (
+      without top base "process-info*"
+    ) "status 1: portusage: lsof failed: lsof: can't get PID byte count: Operation not permitted\n";
+    check top "says why lsof has not started" (
+      without top base "process-exec (literal \"/usr/sbin/lsof\")"
+    ) "status 1: portusage: lsof failed: env: /usr/sbin/lsof: Operation not permitted\n";
+    check top "says why ps has not started" (
+      without top base "process-exec (literal \"/bin/ps\")"
+    ) "status 1: portusage: ps did not start: the system does not allow it\n"
+  )
+
+let without :
+  ref string -> ref string -> str ->
+    string / alloc, async, diverge, fail oom, process :=
+  | top base right -> told (alone (portusage top base "${top}/home" "(deny ${right})"))
 
 // Nothing that was printed or kept may have the secret of a command line, a path or a
 // character that a terminal obeys.
