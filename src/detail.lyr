@@ -61,7 +61,7 @@ let with_front :
     so_far
       |> with_places colors columns far m.network p.number m.places p.way scheme
       |> with_project colors p.project m.branch p.age p.agent
-      |> with_users colors m.users
+      |> with_users colors (reach.is_published p.number far) m.users
 
 let title_of : ref {r} ask.answer -> ref {r} safe -> safe_str :=
   | seen name -> match seen.page ∧ has seen.title with
@@ -184,13 +184,25 @@ let branch_of : safe_str -> safe_str -> safe_str :=
     | some front when octets.ends "/" front -> own ""
     | _                                     -> branch
 
-let with_users : bool -> ref safe -> line -> line / alloc, fail oom :=
-  | _ users so_far when ¬(has users) -> so_far
-  | colors users so_far ->
+let with_users : bool -> bool -> ref safe -> line -> line / alloc, fail oom :=
+  | _ _ users so_far when ¬(has users) -> so_far
+  | colors published users so_far -> (
+    let all := visitors published (view users);
     so_far
       |> paint.heading colors (own "Connected now")
-      |> apart false plain (view users)
+      |> apart false plain (view all)
       |> paint.ended
+  )
+
+// Who is connected. The one that brings the visitors of a published page here is Tailscale
+// itself, which runs as root, so lsof does not know it.
+let {pub} visitors : bool -> safe_str -> safe / alloc, fail oom :=
+  | published users -> (
+    let name := match published ∧ octets.among ", " (bare users) "unknown" with
+      | true  -> own "Tailscale"
+      | false -> own "unknown";
+    label.renamed "unknown" name users
+  )
 
 // From here on: the process.
 

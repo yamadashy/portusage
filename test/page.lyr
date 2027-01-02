@@ -13,8 +13,8 @@ let env.std.(fs, list, list.(cons, list, nil), testing.(expect, it, suite), text
 let env.(
   ask, argv, command,
   argv.(existing),
-  detail,
-  label.(copied, nothing, own),
+  detail, label,
+  label.(bare, copied, nothing, own, view),
   lsof, paint, ports,
   reach.(heard),
   wire,
@@ -54,6 +54,10 @@ let open_files : str := """
   f24
   tIPv4
   n192.0.2.1:3000->192.0.2.7:50002
+  TST=ESTABLISHED
+  f25
+  tIPv4
+  n127.0.0.1:3000->127.0.0.1:50003
   TST=ESTABLISHED
   p503
   cnode
@@ -113,7 +117,7 @@ let all_of_3000 : str := """
 
   Connected now
   ─────────────
-    other device, curl
+    unknown, other device, curl
 
   Process
   ───────
@@ -362,6 +366,15 @@ let main :=
       expect (
         named_in (lab false 0 (served "mac" "80" "HTTPS" ""))
       ) "https://mac.example.ts.net:80"
+    with it "names Tailscale as the visitor of a page that it publishes"
+      expect (
+        line_with "curl" (lab false 0 (published "mac"))
+      ) "  Tailscale, other device, curl"
+      expect (visitors true "unknown") "Tailscale"
+      expect (visitors true "unknown, curl") "Tailscale, curl"
+      expect (visitors true "unknown-app, curl") "unknown-app, curl"
+      expect (visitors true  "curl")    "curl"
+      expect (visitors false "unknown") "unknown"
     with it "says so if the whole internet can open that"
       expect (top_of (lab false 0 (opened "mac"))) "${public_lab}"
       expect (
@@ -422,6 +435,13 @@ let or_line : str -> string -> str -> string / alloc, fail oom :=
   | word so_far line -> match text.has word line with
     | true  -> "${line}"
     | false -> so_far
+
+let visitors : bool -> str -> string / alloc, fail oom, state :=
+  | published users -> (
+    let users := label.clean users;
+    let all   := detail.visitors published (view (ref users));
+    "${bare (view (ref all))}"
+  )
 
 // What ifconfig says of a card in the network, and with that of Tailscale.
 let card : str := """
