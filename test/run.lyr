@@ -18,7 +18,7 @@ let env.std.(
   fs, fs.path,
   host.(
     argument, command, exit, failure, in_directory, print, program, success, warn,
-    with_argument, with_error_taken, with_output_to,
+    with_argument, with_error_taken,
   ),
   list,
   list.(cons, list, nil),
@@ -196,19 +196,17 @@ let whole :
     | true  -> in_folder "${number}0"
     | false -> whole (number + 1)
 
-// Whether nobody listens at these ports. The output of lsof goes to a file, since
-// process.output gives an empty text for it.
-let is_free : u32 -> bool / alloc, async, diverge, fail oom, fs.read, process :=
+// Whether nobody listens at these ports.
+let is_free : u32 -> bool / alloc, async, diverge, fail oom, process :=
   | number -> (
-    let used := "${top}/used";
-    let all  := program "/usr/sbin/lsof" |> with_words "-nP -iTCP -sTCP:LISTEN";
-    runs (all |> with_output_to used);
-    match fs.read_to_string used with
+    let all := program "/usr/sbin/lsof" |> with_words "-nP -iTCP -sTCP:LISTEN";
+    match process.output all with
       | err _    -> false
-      | ok lines -> (
+      | ok ended -> (
         let front := ":${number}";
-        text.has "LISTEN" (string.view lines)
-          ∧ ¬(text.lines (with_use (string.view front)) false (string.view lines))
+        let lines := string.view ended.text;
+        text.has "LISTEN" lines
+          ∧ ¬(text.lines (with_use (string.view front)) false lines)
       )
   )
 

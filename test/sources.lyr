@@ -20,7 +20,7 @@ let main :=
       expect (quoted "four -> \"" "ask") "127.0.0.1 "
       expect (quoted "six  -> \"" "ask") "::1 "
     with it "starts two programs in one file"
-      expect (files_with "run_command")    "run "
+      expect (files_with "run_command")    ""
       expect (files_with "process.output") "run "
       expect (files_with "process.run")    ""
       expect (files_with "program \"")     "run "

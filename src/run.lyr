@@ -14,21 +14,13 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(
-  host.(
-    command, program, reason, request, request_parts, request_words, variable,
-    with_argument, with_variable,
-  ),
+  host.(command, program, reason, variable, with_argument, with_variable),
   fs,
   list.(list),
   process, terminal,
   terminal.(error, extent, input, output),
 )
 let env.(argv, argv.(existing), command, lsof)
-
-// The operation behind env.std.process.output, without async. That function gives an
-// empty text for lsof: it reads the output once the program has closed the descriptors
-// that it got, and lsof closes them when it starts and not when it ends.
-let run_command : u32 -> u32 -> ref string -> result (u32, string) u32 / process
 
 // All TCP sockets, and with them the working directory of each process. One start for
 // both takes less time than one after the other. The language makes lsof print a name
@@ -61,7 +53,7 @@ let {pub} snapshot :
     let first  := future (text_of_ps   ());
     let second := future (text_of_lsof ());
     match (join (first, second)).await with
-      | (_, err cause) -> err "lsof did not start, error ${cause}"
+      | (_, err cause) -> err "lsof did not start: ${cause}"
       | (err cause, _) -> err "ps did not start: ${cause}"
       | (ok commands, ok open) -> match lsof.read (string.view open) with
         | (sockets, links, known) -> (
@@ -85,15 +77,10 @@ let text_of_ps : () -> result argv.output string / alloc, async, fail oom, proce
     | ok ended  -> ok (argv.sealed ended.text)
     | err cause -> err (reason cause)
 
-// This waits without letting another task run, so ps has to start before it.
-let text_of_lsof : () -> result string u32 / alloc, async, fail oom, process :=
-  | () -> (
-    let asking := files ();
-    let (how, count) := (request 2 asking, request_parts asking);
-    match run_command how count (request_words asking) with
-      | ok (_, text) -> ok text
-      | err cause    -> err cause
-  )
+let text_of_lsof : () -> result string string / alloc, async, fail oom, process :=
+  | () -> match process.output (files ()) with
+    | ok ended  -> ok ended.text
+    | err cause -> err (reason cause)
 
 // The columns of the terminal, or none without one. In portusage | less the output is a
 // pipe, and the errors and the input still belong to the terminal. Less than 40 columns
