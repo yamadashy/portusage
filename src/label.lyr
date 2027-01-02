@@ -57,6 +57,12 @@ let {pub} copied : safe_str -> safe / alloc, fail oom :=
 let {pub} joined : safe_str -> safe_str -> safe_str -> safe / alloc, fail oom :=
   | a b c -> safe (text := "${a.text}${b.text}${c.text}",)
 
+// A text with another name where the first word like this stands.
+let {pub} renamed : str -> safe_str -> safe_str -> safe / alloc, fail oom :=
+  | word name s -> match octets.cut word s.text with
+    | some (front, rest) -> safe (text := "${front}${name.text}${rest}",)
+    | none               -> copied s
+
 // A host with a port, and how to open it in a browser unless that is "". It is "" without a
 // host.
 let {pub} address : safe_str -> safe_str -> u32 -> safe / alloc, fail oom :=

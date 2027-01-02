@@ -32,6 +32,10 @@ let {pub} page_of :
       | _ -> (here host scheme port (string.view far.cards), false)
   )
 
+// Whether Tailscale publishes a page of this port.
+let {pub} is_published : tcp_port -> ref heard -> bool / alloc, fail oom :=
+  | port far -> 0 < place_of 6 port (string.view far.served)
+
 let here : str -> safe_str -> tcp_port -> str -> safe / alloc, fail oom :=
   | "*" scheme port cards ->
     label.address scheme (label.plain_only (lan.tail_in cards)) port
