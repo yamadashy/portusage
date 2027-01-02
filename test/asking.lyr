@@ -19,7 +19,7 @@ let env.std.(
 )
 let env.(
   ask, asking, command,
-  label.(bare, copied, nothing, own, view),
+  label.(bare, clean, copied, exact, nothing, own, view),
   lsof.(tcp_port),
   memory, ports,
   ports.(port),
@@ -100,16 +100,16 @@ let looked :
 let without_end : (string, string) -> (string, string) / alloc, fail oom :=
   | (told, file) -> (told, "${text.trim_end (string.view file)}")
 
-let server : wire.loopback -> tcp_port -> ask.answer / alloc, fail oom :=
+let server : wire.loopback -> tcp_port -> ask.answer / alloc, fail oom, state :=
   | _ 3003 -> said true  "shop" ""
   | _ _    -> said false ""     "no page (404)"
 
-let said : bool -> str -> str -> ask.answer / alloc, fail oom :=
+let said : bool -> str -> str -> ask.answer / alloc, fail oom, state :=
   | page title words ->
     ask.answer (
       page   := page,
-      title  := copied (own title),
-      said   := copied (own words),
+      title  := clean title,
+      said   := clean words,
       server := copied (own "here"),
       scheme := copied (own "http"),
     )
@@ -128,7 +128,7 @@ let with_answer : string -> ref (port, ask.answer) -> string / alloc, fail oom :
 let no_process : () -> list command.process :=
   | () -> nil
 
-let ports_from : u32 -> u32 -> u32 -> str -> list port / alloc, fail oom :=
+let ports_from : u32 -> u32 -> u32 -> str -> list port / alloc, fail oom, state :=
   | 0 _ _ _ -> nil
   | n pid age started -> (
     let p := match n with
@@ -140,7 +140,8 @@ let ports_from : u32 -> u32 -> u32 -> str -> list port / alloc, fail oom :=
 
 // A port without a way is one that this Mac cannot ask.
 let port_of :
-  tcp_port -> u32 -> u32 -> option wire.loopback -> str -> port / alloc, fail oom :=
+  tcp_port -> u32 -> u32 -> option wire.loopback -> str ->
+    port / alloc, fail oom, state :=
   | number pid age way started ->
     port (
       number  := number,
@@ -156,7 +157,7 @@ let port_of :
       branch  := nothing (),
       network := false,
       age     := age,
-      started := copied (own started),
+      started := exact started,
       users   := nothing (),
       callers := nil,
       places  := nothing (),

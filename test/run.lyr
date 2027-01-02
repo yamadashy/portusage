@@ -62,6 +62,7 @@ let refused : str := """
   reject_line.lyr This type keeps its representation private to its module
   reject_redirect.lyr The body has an effect that its type does not name
   reject_print.lyr Expected safe_str, found str
+  reject_own.lyr Nothing proves what the function asks for
   reject_title.lyr Expected safe, found string
   reject_safe.lyr This type keeps its representation private to its module
   reject_draft.lyr Expected ready, found fresh

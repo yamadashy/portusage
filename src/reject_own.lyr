@@ -1,0 +1,18 @@
+// Must be refused: a path that gets around the cleaning as if it were one of the fixed
+// words. Do not add a guard to make it build.
+let env.core.(
+  effect.(fail),
+  failure.(oom),
+  mem.(alloc),
+  text.(str),
+)
+let env.(label.(own), paint, paint.(line))
+
+let with_script : str -> line -> line / alloc, fail oom :=
+  | file so_far -> paint.fact (own "script") (own file) so_far
+
+let main :=
+  | () -> (
+    let lines := with_script "/code/web.js" (paint.blank ());
+    ()
+  )

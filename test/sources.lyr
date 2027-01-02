@@ -79,9 +79,10 @@ let not_fixed : () -> string / alloc, diverge, fail oom, fs.read :=
 let with_open_door :
   string -> ref string -> string / alloc, diverge, fail oom, fs.read :=
   | so_far path -> (
-    let name := path.stem (string.view path);
-    let code := code_of name;
-    match text.equal name "label" ∨ only_fixed (string.view code) with
+    let name  := path.stem (string.view path);
+    let code  := code_of name;
+    let other := text.equal name "label" ∨ text.starts "reject" name;
+    match other ∨ only_fixed (string.view code) with
       | true  -> so_far
       | false -> "${so_far}${name} "
   )

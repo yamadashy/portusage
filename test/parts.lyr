@@ -78,8 +78,11 @@ let html_as_text : bytes -> string / alloc, fail oom, state :=
 let text_of : safe -> string / alloc, fail oom :=
   | s -> "${bare (view s)}"
 
-let cut : u32 -> str -> string / alloc, fail oom :=
-  | columns words -> text_of (label.fit columns (own words))
+let cut : u32 -> str -> string / alloc, fail oom, state :=
+  | columns words -> (
+    let whole := label.clean words;
+    text_of (label.fit columns (view whole))
+  )
 
 let texts :=
   | () -> (

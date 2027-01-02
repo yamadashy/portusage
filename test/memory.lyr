@@ -9,7 +9,11 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(list, list.(cons, list, nil), testing.(expect, it, suite))
-let env.(ask, command, label.(bare, copied, nothing, own, view), memory, ports, wire)
+let env.(
+  ask, command,
+  label.(bare, copied, exact, nothing, own, view),
+  memory, ports, wire,
+)
 
 let main :=
   | () -> with suite
@@ -56,7 +60,7 @@ let known_in : str -> string / alloc, diverge, fail oom, state :=
     "${list.size (ref known)}"
   )
 
-let port_of : u32 -> ports.port / alloc, fail oom :=
+let port_of : u32 -> ports.port / alloc, fail oom, state :=
   | age ->
     ports.port (
       number  := 3000,
@@ -72,7 +76,7 @@ let port_of : u32 -> ports.port / alloc, fail oom :=
       branch  := nothing (),
       network := false,
       age     := age,
-      started := copied (own start),
+      started := exact start,
       users   := nothing (),
       callers := nil,
       places  := nothing (),
