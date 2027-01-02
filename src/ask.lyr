@@ -6,7 +6,7 @@ let env.core.(
   bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
-  mem.(alloc, arena, mut, ref),
+  mem.(alloc, mut, ref),
   num.(u8, u32),
   option.(none, some),
   proof.(refine),
@@ -25,9 +25,6 @@ let env.(
 
 // All that one port may take, from the call to the end of its answer.
 let limit := time.duration (nanoseconds := 800000000,)
-
-// One place for the bytes of all ports. A port takes up to 240 KB of it.
-let desks := arena 64000000
 
 // How many redirects to the same port may still follow. No caller can ask for more.
 let hops := refine u32 (| n -> n ≤ 3)
@@ -48,7 +45,7 @@ let {pub} answer := (
 let {pub} page :
   loopback -> tcp_port -> answer / alloc, async, diverge, fail oom, net, state :=
   | way port -> (
-    let data  := mut (vec.empty_in desks ());
+    let data  := mut (vec.empty ());
     let trail := mut (trail (moved := false,));
     let talk  := future (
       visit (wire.call way port) (reply.target_of port) 3 "/" data trail
