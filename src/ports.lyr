@@ -202,15 +202,9 @@ let name_as : length -> ref process -> str :=
 // A name joins those before it, each once.
 let {pub} with_name : str -> string -> string / alloc, fail oom :=
   | name ""     -> "${name}"
-  | name so_far -> match listed name (string.view so_far) with
+  | name so_far -> match octets.among ", " (string.view so_far) name with
     | true  -> so_far
     | false -> "${so_far}, ${name}"
-
-let listed : str -> str -> bool :=
-  | name names -> text.split ", " (is_either name) false names
-
-let is_either : str -> bool -> str -> bool :=
-  | name found other -> found ∨ text.equal name other
 
 // The programs at the other ends of the connections of a port. Any program that calls
 // another device can get the same number for its own end, so the owner counts too.

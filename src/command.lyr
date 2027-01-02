@@ -9,8 +9,8 @@ let env.core.(
   option.(none, some),
   text.(str, string),
 )
-let env.std.(fs.path, list, list.(cons, list, nil), text, text.ascii)
-let env.(argv, argv.(existing), label, lsof)
+let env.std.(fs.path, list, list.(cons, list, nil), text)
+let env.(argv, argv.(existing), label, lsof, octets, octets.(among))
 
 // agent says that this is Claude Code or Codex itself.
 // what is the script with its --name, or the program. name is short: the script without
@@ -137,16 +137,21 @@ let named : str -> string -> (string, bool) / alloc, fail oom :=
     | _         -> (app,       true)
 
 // Programs that run what somebody else has written, so that their own name says little.
-let is_runtime : str -> bool / alloc, fail oom :=
-  | name -> match string.view (ascii.lower name) with
-    | "node" -> true
-    | "bun"  -> true
-    | "deno" -> true
-    | "java" -> true
-    | "php"  -> true
-    | "perl" -> true
-    | "ruby" -> true
-    | small  -> text.starts "python" small
+let is_runtime : str -> bool :=
+  | name ->
+    is_one_of "node bun deno java php perl ruby" name
+      ∨ octets.here "python" 0 (str.bytes name)
+
+// Whether a word is one of these in small letters, but for its capitals.
+let is_one_of : str -> str -> bool :=
+  | words word -> text.split " " (is_either word) false words
+
+let is_either : str -> bool -> str -> bool :=
+  | word found small -> found ∨ alike word small
+
+let alike : str -> str -> bool :=
+  | word small when str.len word = str.len small -> octets.here small 0 (str.bytes word)
+  | _ _ -> false
 
 let whole : str -> str -> str -> string / alloc, fail oom :=
   | own "" _        -> "${own}"
@@ -166,7 +171,7 @@ let short : str -> str -> string / alloc, fail oom, state :=
         | folder -> label.clean folder
   )
 
-let without_ending : str -> str / alloc, fail oom :=
+let without_ending : str -> str :=
   | name -> match path.ending name with
     | none -> name
     | some last -> match is_ending last with
@@ -174,23 +179,11 @@ let without_ending : str -> str / alloc, fail oom :=
       | false -> name
 
 let is_ending : str -> bool :=
-  | word -> among word "js mjs cjs jsx ts mts cts tsx py pyw rb php pl jar sh lua"
+  | word -> among " " "js mjs cjs jsx ts mts cts tsx py pyw rb php pl jar sh lua" word
 
-// Whether a word is one of those in a line.
-let among : str -> str -> bool :=
-  | word words -> text.split " " (is_either word) false words
-
-let is_either : str -> bool -> str -> bool :=
-  | word found other -> found ∨ text.equal word other
-
-let is_common : str -> bool / alloc, fail oom :=
-  | name -> (
-    let small := ascii.lower name;
-    says_little (string.view small)
-  )
-
-let says_little : str -> bool :=
-  | word -> among word "server index main app start dev cli run serve launch __main__"
+let is_common : str -> bool :=
+  | word ->
+    is_one_of "server index main app start dev cli run serve launch __main__" word
 
 // The nearest folder above a script that is not there for the build alone. That of a
 // person has their name, so it does not count. left counts bytes, of which each step takes
@@ -206,4 +199,4 @@ let telling : u32 -> str -> str :=
       | _        -> path.name folder
 
 let is_passed : str -> bool :=
-  | word -> among word ". .. src dist bin .bin lib build out node_modules"
+  | word -> among " " ". .. src dist bin .bin lib build out node_modules" word

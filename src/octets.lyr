@@ -8,6 +8,7 @@ let env.core.(
   result.(ok),
   text.(bytes, str),
 )
+let env.std.text
 
 // The first offset from at on where the word stands.
 let {pub} find : str -> u32 -> bytes -> option u32 :=
@@ -32,6 +33,13 @@ let same : u32 -> bytes -> u32 -> bytes -> bool :=
 let small : u8 -> u8 :=
   | b when 64 < b ∧ b < 91 -> b + 32
   | b -> b
+
+// Whether a word is one of those between the gaps of a text.
+let {pub} among : str -> str -> str -> bool :=
+  | gap words word -> text.split gap (is_either word) false words
+
+let is_either : str -> bool -> str -> bool :=
+  | word found other -> found ∨ text.equal word other
 
 // What stands before the last place of a word and behind it, or none without one. That
 // of the library is made for long texts, and takes much more code.
