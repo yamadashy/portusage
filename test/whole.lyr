@@ -20,8 +20,8 @@ let env.std.(
   fs,
   host.(
     argument, command, exit, failure, in_directory, now, print, program, success,
-    variable, with_argument, with_environment, with_input_from, with_output_to,
-    with_variable
+    variable, with_argument, with_environment, with_error_taken, with_input_from,
+    with_output_to, with_variable,
   ),
   num.u32, process, result, text, text.grapheme,
 )
@@ -246,8 +246,8 @@ let told : command -> string / alloc, async, fail oom, process :=
   | start -> match process.output start with
     | err _    -> "did not start"
     | ok ended -> match ended.status with
-      | 0 -> ended.text
-      | n -> "status ${n}: ${ended.text}"
+      | 0 -> "${ended.text}${ended.error}"
+      | n -> "status ${n}: ${ended.text}${ended.error}"
 
 let plain :
   ref string -> ref string -> string ->
@@ -265,13 +265,11 @@ let in_terminal :
     let _     := process.run size;
     let start := portusage (ref top) (ref base) "${top}/home" "";
     match string.view how with
-      | "piped"  -> (
+      | "piped"     -> (
         let _ := print (told start);
         success
       )
-      | "colors" -> ran start
-      | "1"         -> ran (start |> with_argument "1")
-      | "65536"     -> ran (start |> with_argument "65536")
+      | "colors"    -> ran start
       | "NO_COLOR=" -> ran (start |> with_variable "NO_COLOR" "")
       | _           -> ran (start |> with_variable "NO_COLOR" "1")
   )
@@ -838,26 +836,20 @@ let wrong_ports :
     () / alloc, async, diverge, fail oom, fs.write, io, process :=
   | top base -> (
     check top "ends with 1 for a port without a program" (
-      complaint top base "1"
-    ) "status 1: ^D\u{8}\u{8}portusage: nothing listens on port 1\r\n";
+      about top base "1"
+    ) "status 1: portusage: nothing listens on port 1\n";
     check top "ends with 2 for a number that is no port" (
-      complaint top base "65536"
-    ) "status 2: ^D\u{8}\u{8}usage: portusage [PORT | --help]\r\n"
+      about top base "65536"
+    ) "status 2: usage: portusage [PORT | --help]\n"
   )
 
-// What portusage says on its error stream. That gets lost unless it is a terminal too.
-let complaint :
-  ref string -> ref string -> str ->
+let about :
+  ref string -> ref string -> string ->
     string / alloc, async, diverge, fail oom, process :=
-  | top base word -> told (complaining top base word)
-
-let complaining :
-  ref string -> ref string -> str -> command / alloc, diverge, fail oom :=
-  | top base word -> (
-    let words := "-q /dev/null .work/whole TOP BASE ${word} 100";
-    program "/usr/bin/script"
-      |> servers.with_words top base (string.view words)
-      |> with_input_from "/dev/null"
+  | top base word -> told (
+    portusage top base "${top}/home" "${no_terminal}"
+      |> with_argument word
+      |> with_error_taken
   )
 
 // Nothing that was printed or kept may have the secret of a command line, a path or a

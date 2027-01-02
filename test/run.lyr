@@ -18,7 +18,7 @@ let env.std.(
   fs, fs.path,
   host.(
     argument, command, exit, failure, in_directory, print, program, success, warn,
-    with_argument, with_input_from, with_output_to
+    with_argument, with_error_taken, with_output_to,
   ),
   list,
   list.(cons, list, nil),
@@ -164,17 +164,15 @@ let words_for : str -> str -> option str / diverge :=
       | (first, words) when text.equal first name -> some words
       | _                                         -> words_for name rest
 
-// The compiler writes its errors to the error stream, which a command cannot catch. So
-// script gives it a terminal for both.
 let is_refused : ref string -> str -> bool / alloc, async, diverge, fail oom, process :=
   | lyr file -> (
-    let words := "-q /dev/null ${lyr} build ${file} --out .work/refused";
-    let build := program "/usr/bin/script" |> with_words (string.view words);
-    match process.output (build |> with_input_from "/dev/null") with
+    let words := "build ${file} --out .work/refused";
+    let build := program lyr |> with_words (string.view words);
+    match process.output (with_error_taken build) with
       | err _    -> false
       | ok ended -> match words_for (path.name file) refused with
         | none      -> false
-        | some said -> 0 < ended.status ∧ only_error said (string.view ended.text)
+        | some said -> 0 < ended.status ∧ only_error said (string.view ended.error)
   )
 
 // Whether this error is there and no other one.
