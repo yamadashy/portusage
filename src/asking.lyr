@@ -30,29 +30,32 @@ let between :
   | page from stop before known when from < stop -> (
     let middle := from + div (stop - from) 2;
     let first  := future (between page from middle before known);
-    let own    := future (nth page middle before known);
+    let own    := future (done page (step_for middle before known));
     let later  := future (between page (middle + 1) stop before known);
-    let (left, one, right) := (join (first, own, later)).await;
-    list.append (list.append right one) left
+    in_line (join (first, own, later)).await
   )
   | _ _ _ _ _ -> nil
 
-let nth :
-  (loopback -> u32 -> answer / (alloc, async, diverge, fail oom, state, e)) -> u32 ->
-    ref (list memory.entry) -> ref (list port) ->
-    list answer / alloc, async, diverge, fail oom, state, e :=
-  | _ _ _ nil -> nil
-  | page 0 before (cons (p, _))    -> (
-    match memory.answer_of p before with
-      | some known -> cons (known, nil)
-      | none       -> cons (one page p, nil)
-  )
-  | page n before (cons (_, rest)) -> nth page (n - 1) before rest
+let in_line : (list answer, answer, list answer) -> list answer / alloc, fail oom :=
+  | (left, own, right) -> list.append (cons (own, right)) left
 
-// What a port answers now, whatever it has answered before.
-let {pub} one :
-  (loopback -> u32 -> answer / (alloc, async, diverge, fail oom, state, e)) ->
-    ref port -> answer / alloc, async, diverge, fail oom, state, e :=
-  | page p -> match ports.way p with
-    | none     -> ask.without "not asked" ""
-    | some way -> page way p.number
+// What there is to do for a port: nothing if its answer is there, or to ask it.
+let step := (
+  | is_known answer
+  | asks     (loopback, u32)
+)
+
+let step_for :
+  u32 -> ref (list memory.entry) -> ref (list port) -> step / alloc, fail oom :=
+  | 0 before (cons (p, _))    -> match (memory.answer_of p before, ports.way p) with
+    | (some known, _) -> is_known known
+    | (_, some way)   -> asks (way, p.number)
+    | _               -> is_known (ask.without "not asked" "")
+  | n before (cons (_, rest)) -> step_for (n - 1) before rest
+  | _ _ nil -> is_known (ask.without "not asked" "")
+
+let done :
+  (loopback -> u32 -> answer / (alloc, async, diverge, fail oom, state, e)) -> step ->
+    answer / alloc, async, diverge, fail oom, state, e :=
+  | _ (is_known known)      -> known
+  | page (asks (way, port)) -> page way port
