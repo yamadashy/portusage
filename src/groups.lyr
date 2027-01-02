@@ -87,23 +87,11 @@ let {pub} shown :
     second |> section colors (own "💻 Mac and Apps:") apps
   )
 
-// A blank line, a title with a rule as wide as it is, and what belongs there. An empty
-// one is left out.
+// What belongs below a title. An empty one is left out.
 let section : bool -> safe_str -> line -> line -> line / alloc, fail oom :=
   | colors title content so_far -> match paint.is_blank content with
     | true  -> so_far
-    | false -> (
-      let head :=
-        so_far
-          |> paint.ended
-          |> paint.word colors bold 0 title;
-      let wide := paint.width head;
-      let rule :=
-        head
-          |> paint.ended
-          |> paint.rule colors wide;
-      paint.behind (paint.ended rule) content
-    )
+    | false -> paint.behind (paint.heading colors title so_far) content
 
 // From here on: the facts of a row.
 
@@ -266,7 +254,7 @@ let is_of : bool -> safe_str -> ref row -> bool :=
 let page_line : bool -> ref places -> ref row -> line / alloc, fail oom :=
   | colors w r ->
     paint.blank ()
-      |> paint.address colors 2 r.port
+      |> paint.local colors 2 r.port
       |> lowered w.below
       |> page_cells colors w r
       |> paint.ended

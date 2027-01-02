@@ -29,10 +29,6 @@ let {pub} rounded : u32 -> u32 :=
   | n when n < 86400 -> div n 3600  * 3600
   | n                -> div n 86400 * 86400
 
-let {pub} scope : bool -> safe_str :=
-  | true  -> own "network"
-  | false -> own "this Mac"
-
 // Names in a row, with a comma between them.
 let {pub} listed : safe_str -> safe_str -> safe / alloc, fail oom :=
   | so_far name -> match bare so_far with

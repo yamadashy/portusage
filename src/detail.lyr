@@ -1,86 +1,230 @@
 // Lays out all that is known about one port. Nothing here has an effect on anything.
 let env.core.(
   bool.(bool, false, true),
-  effect.(fail),
+  effect.(fail, state),
   failure.(oom),
   mem.(alloc, ref),
   num.(u32),
-  option.(none, some),
+  option.(none, option, some),
+  text.(str),
 )
-let env.std.(list, list.(cons, list, nil))
+let env.std.(list, list.(cons, list, nil), num.u32, option, text)
 let env.(
   ask,
-  command.(process),
+  command.(agent, by, process),
   label,
   label.(bare, copied, joined, nothing, number, own, safe, safe_str, view),
   paint,
-  paint.(line, plain),
+  paint.(faint, line, plain, style, yellow),
   ports,
   ports.(port),
+  qr,
+  wire.(loopback),
   words,
 )
 
 // Here and in groups.lyr a function that has many texts to print makes one after the other
 // and prints it at once. If too many wait for the last one, the build cuts the functions of
 // the whole program into small parts, for 25 KB of code.
+//
+// A function that takes a whole port takes each of its fields, so most of them here get
+// the few that they need.
+//
+// scans says that there is a terminal for a code, and lan is the address of this Mac in
+// its network, or "".
 let {pub} shown :
-  ref (list port) -> ref (list process) -> ref port -> ref ask.answer ->
-    line / alloc, fail oom :=
-  | all processes p seen ->
-    headed p.number (view p.what)
-      |> with_page p seen
-      |> with_process processes p
-      |> with_others all p
-      |> with_address p seen
-
-let headed : u32 -> safe_str -> line / alloc, fail oom :=
-  | port what -> (
-    let digits := number port;
-    let title  := joined (view digits) (own "  ") what;
+  bool -> bool -> u32 -> ref safe -> ref (list port) -> ref (list process) ->
+    ref port -> ref ask.answer -> line / alloc, fail oom, state :=
+  | colors scans columns lan all processes p seen ->
     paint.blank ()
-      |> paint.word false plain 0 (view title)
-      |> paint.ended
-      |> paint.ended
+      |> with_front colors scans columns lan p seen
+      |> paint.heading colors (own "Process")
+      |> with_facts all processes p seen
+
+let with_front :
+  bool -> bool -> u32 -> ref safe -> ref port -> ref ask.answer -> line ->
+    line / alloc, fail oom, state :=
+  | colors scans columns lan p seen so_far -> (
+    let title := label.fit columns (title_of seen (ref p.name));
+    so_far
+      |> paint.heading colors (view title)
+      |> with_places colors scans lan p.network p.number p.places p.way seen.scheme
+      |> with_project colors p.project p.branch p.age p.agent
+      |> with_users colors p.users
   )
 
-let with_page : ref port -> ref ask.answer -> line -> line / alloc, fail oom :=
-  | p seen so_far -> (
-    let page    := label.fit 160 (in_words seen);
-    let said    := so_far |> of (own "page") page;
-    let url     := address_of p.number (view seen.scheme);
-    let opened  := said |> of (own "open") url;
-    let project := opened |> of (own "project") p.project;
-    project |> of (own "branch") p.branch
+let title_of : ref {r} ask.answer -> ref {r} safe -> safe_str :=
+  | seen name -> match seen.page ∧ has seen.title with
+    | true  -> view seen.title
+    | false -> view name
+
+let has : ref safe -> bool :=
+  | words -> 0 < str.len (bare (view words))
+
+// From here on: where the port can be reached.
+
+// A server that listens at every address, a *, is found by a phone at that of this Mac, and
+// any other one where it listens. One that does not listen at localhost is never asked,
+// and counts as a page.
+let with_places :
+  bool -> bool -> ref safe -> bool -> u32 -> ref safe -> option loopback -> ref safe ->
+    line -> line / alloc, fail oom, state :=
+  | colors scans lan network port places way known so_far -> (
+    let (host, scheme) := match way with
+      | some _ -> (own "localhost", view known)
+      | none   -> (own "", own "http");
+    let here := place_at host port places;
+    let mac  := so_far |> with_place colors false (own "Mac") scheme (ref here);
+    match network with
+      | false -> mac |> with_url false false (own "Phone") (own "only this Mac")
+      | true  -> (
+        let host := match text.starts "*" (bare (view places)) with
+          | true  -> view lan
+          | false -> own "";
+        let there := place_at host port places;
+        mac |> with_place colors scans (own "Phone") scheme (ref there)
+      )
   )
 
-let in_words : ref ask.answer -> safe_str :=
-  | seen -> match (seen.page, bare (view seen.title)) with
-    | (false, _) -> view seen.said
-    | (true, "") -> own "a page without a title"
-    | (true, _)  -> view seen.title
-
-let address_of : u32 -> safe_str -> safe / alloc, fail oom :=
-  | port scheme -> match bare scheme with
-    | "" -> nothing ()
+// A host with a port. Without a host it is the first place where the port listens, since
+// those that other devices can reach come first.
+let place_at : safe_str -> u32 -> ref safe -> safe / alloc, fail oom, state :=
+  | host port places -> match bare host with
+    | "" -> label.clean (first_of (bare (view places)))
     | _  -> (
       let digits := number port;
-      label.joined_four scheme (own "://localhost:") (view digits) (own "/")
+      joined host (own ":") (view digits)
     )
 
-let with_process : ref (list process) -> ref port -> line -> line / alloc, fail oom :=
-  | processes p so_far -> (
-    let pids    := list.look number_after (nothing ()) (ref p.others);
-    let counted := so_far |> of (own "pid") pids;
-    let start   := start_of p;
-    let dated   := counted |> of (own "started") start;
-    let parents := chain 30 processes (nothing ()) p.parent;
-    dated |> of (own "started by") parents
+let first_of : str -> str :=
+  | places -> match text.cut ", " places with
+    | some (first, _) -> first
+    | none            -> places
+
+// A line for an address, and its code if there is room for one. A * is none that anybody
+// could open, so the address of this Mac is not known then.
+let with_place :
+  bool -> bool -> safe_str -> safe_str -> ref safe -> line -> line / alloc, fail oom :=
+  | _ _ _ _ place so_far when text.starts "*" (bare (view place)) -> so_far
+  | _ _ name scheme place so_far when str.len (bare scheme) = 0   ->
+    so_far |> with_url false false name (view place)
+  | colors scans name scheme place so_far -> (
+    let url := joined scheme (own "://") (view place);
+    so_far |> with_url colors scans name (view url)
   )
 
-let start_of : ref port -> safe / alloc, fail oom :=
-  | p -> (
-    let age := words.age p.age;
-    label.joined_four (view p.started) (own ", ") (view age) (own " ago")
+let with_url : bool -> bool -> safe_str -> safe_str -> line -> line / alloc, fail oom :=
+  | colors scans name url so_far ->
+    so_far
+      |> paint.word false plain 2 name
+      |> paint.address colors 10 url
+      |> paint.ended
+      |> with_code scans url
+
+let with_code : bool -> safe_str -> line -> line / alloc, fail oom :=
+  | false _ so_far  -> so_far
+  | true url so_far -> match qr.of_text (bare url) with
+    | none   -> so_far
+    | some c ->
+      so_far
+        |> paint.ended
+        |> paint.squares c
+
+// From here on: the project and who is connected.
+
+let with_project :
+  bool -> ref safe -> ref safe -> u32 -> agent -> line -> line / alloc, fail oom :=
+  | _ project _ _ _ so_far when ¬(has project) -> so_far
+  | colors project branch age agent so_far     ->
+    so_far
+      |> paint.heading colors (own "Project")
+      |> apart colors plain (view project)
+      |> apart colors faint (branch_of (view project) (view branch))
+      |> paint.ended
+      |> with_start colors age agent
+
+let with_start : bool -> u32 -> agent -> line -> line / alloc, fail oom :=
+  | colors age agent so_far -> (
+    let age   := words.age age;
+    let since := joined (own "started ") (view age) (own " ago");
+    so_far
+      |> apart colors faint (view since)
+      |> apart colors yellow (by agent)
+      |> paint.ended
+  )
+
+// A word with two blanks before it.
+let apart : bool -> style -> safe_str -> line -> line / alloc, fail oom :=
+  | colors style words so_far -> (
+    let column := paint.width so_far + 2;
+    paint.word colors style column words so_far
+  )
+
+// The branch, or "" if the project ends with its name, as shop/fix-cart does.
+let branch_of : safe_str -> safe_str -> safe_str :=
+  | project branch -> match text.drop_end (bare branch) (bare project) with
+    | some front when text.ends "/" front -> own ""
+    | _                                   -> branch
+
+let with_users : bool -> ref safe -> line -> line / alloc, fail oom :=
+  | _ users so_far when ¬(has users) -> so_far
+  | colors users so_far ->
+    so_far
+      |> paint.heading colors (own "Connected now")
+      |> apart false plain (view users)
+      |> paint.ended
+
+// From here on: the process.
+
+let with_facts :
+  ref (list port) -> ref (list process) -> ref port -> ref ask.answer -> line ->
+    line / alloc, fail oom :=
+  | all processes p seen so_far ->
+    so_far
+      |> with_answer seen (ref p.name) p.script p.what
+      |> with_pids p.others
+      |> with_times p.started p.project p.age
+      |> with_parents processes p.parent
+      |> with_others all p
+      |> of (own "listens at") p.places
+      |> of (own "server") seen.server
+
+// What came instead of a page, and the program if the heading does not say it.
+let with_answer :
+  ref ask.answer -> ref safe -> ref safe -> ref safe -> line ->
+    line / alloc, fail oom :=
+  | seen heading script what so_far -> (
+    let said := match seen.page with
+      | true  -> so_far
+      | false -> so_far |> of (own "page") seen.said;
+    let name := match has script with
+      | true  -> own "script"
+      | false -> own "program";
+    match label.same (title_of seen heading) (view what) with
+      | true  -> said
+      | false -> said |> of name what
+  )
+
+let with_pids : ref (list u32) -> line -> line / alloc, fail oom :=
+  | pids so_far -> (
+    let all := list.look number_after (nothing ()) pids;
+    so_far |> of (own "pid") all
+  )
+
+let with_parents : ref (list process) -> u32 -> line -> line / alloc, fail oom :=
+  | processes parent so_far -> (
+    let parents := chain 30 processes (nothing ()) parent;
+    so_far |> of (own "started by") parents
+  )
+
+// The age stands with the project, if there is one.
+let with_times : ref safe -> ref safe -> u32 -> line -> line / alloc, fail oom :=
+  | started project _ so_far when has project -> so_far |> of (own "started") started
+  | started _ age so_far -> (
+    let age := words.age age;
+    so_far
+      |> of (own "started") started
+      |> of (own "age") age
   )
 
 // The other ports that belong to this one.
@@ -91,19 +235,6 @@ let with_others : ref (list port) -> ref port -> line -> line / alloc, fail oom 
     let twins := list.look (same_moment p) (nothing ()) all;
     named |> of (own "started with") twins
   )
-
-let with_address : ref port -> ref ask.answer -> line -> line / alloc, fail oom :=
-  | p seen so_far -> (
-    let placed := so_far |> of (own "listens at") p.places;
-    let scoped := placed |> paint.fact (own "scope") (words.scope p.network);
-    let used   := scoped |> paint.fact (own "used by") (or_dash (view p.users));
-    used |> of (own "server") seen.server
-  )
-
-let or_dash : safe_str -> safe_str :=
-  | users -> match bare users with
-    | "" -> own "-"
-    | _  -> users
 
 let of : safe_str -> ref safe -> line -> line / alloc, fail oom :=
   | name value so_far -> paint.fact name (view value) so_far

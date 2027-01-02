@@ -248,7 +248,10 @@ let names_of : str -> str -> (names, str) / alloc, fail oom, state :=
     let (name, line) := word line;
     let (script, line) := word line;
     let (called, line) := word line;
-    ((fixed name, fixed name, fixed script, fixed called, fixed project), line)
+    let what := match script with
+      | "" -> name
+      | _  -> script;
+    ((fixed what, fixed name, fixed script, fixed called, fixed project), line)
   )
 
 // Whether it is open to others, its age, who is connected, and who has started it.
@@ -278,20 +281,20 @@ let port_of : lsof.tcp_port -> names -> facts -> ports.port / alloc, fail oom :=
       number  := number,
       pid     := number,
       parent  := 1,
-      others  := nil,
+      others  := cons (u32 number, nil),
       what    := what,
       name    := name,
       script  := script,
       file    := file,
       called  := called,
       project := project,
-      branch  := nothing (),
+      branch  := copied (own "fix-cart"),
       network := network,
       age     := age,
-      started := nothing (),
-      users   := nothing (),
+      started := copied (own "Sat Jan  2 21:00:00 2027"),
+      users   := copied (own "Browser"),
       callers := callers,
-      places  := nothing (),
+      places  := copied (own "*:3001"),
       way     := some wire.four,
       agent   := agent,
     )
@@ -405,6 +408,22 @@ let open_files : str := """
   tIPv4
   n127.0.0.1:3001->192.0.2.9:443
   TST=ESTABLISHED
+  p505
+  cnode
+  fcwd
+  n/absent/shop
+  f20
+  tIPv4
+  n127.0.0.1:3003
+  TST=LISTEN
+  f21
+  tIPv4
+  n192.0.2.7:3003
+  TST=LISTEN
+  f22
+  tIPv4
+  n192.0.2.7:3004
+  TST=LISTEN
 
   """
 
@@ -414,52 +433,180 @@ let running : str := """
   502 501 01:39 Thu Dec 31 21:00:21 2026     node /absent/worker.js
   503 500 01:40 Thu Dec 31 21:00:20 2026     node /absent/api.js
   504   1 00:03 Thu Dec 31 21:01:57 2026     curl localhost:3000
+  505   1 02:00 Thu Dec 31 21:00:00 2026     node /absent/other.js
 
   """
 
 let all_of_3000 : str := """
-  3000  node
 
-    page         Garden plan
-    open         http://localhost:3000/
+  Garden plan
+  ───────────
+    Mac     http://localhost:3000
+    Phone   only this Mac
+
+  Connected now
+  ─────────────
+    other device, curl
+
+  Process
+  ───────
+    program      node
     pid          502, 501
-    started      Thu Dec 31 21:00:20 2026, 1m ago
+    started      Thu Dec 31 21:00:20 2026
+    age          1m
     started by   zsh
     also has     3001
     started with 3002
     listens at   127.0.0.1:3000, [::1]:3000
-    scope        this Mac
-    used by      other device, curl
 
   """
 
 let all_of_3001 : str := """
-  3001  node
 
+  node
+  ────
+    Mac     localhost:3001
+    Phone   192.0.2.5:3001
+
+  Process
+  ───────
     page         not web
     pid          501
-    started      Thu Dec 31 21:00:20 2026, 1m ago
+    started      Thu Dec 31 21:00:20 2026
+    age          1m
     started by   zsh
     also has     3000
     started with 3002
     listens at   *:3001
-    scope        network
-    used by      -
 
   """
 
+// Without the address of this Mac there is none for a phone.
 let all_of_3002 : str := """
-  3002  node
 
+  node
+  ────
+    Mac     http://localhost:3002
+
+  Process
+  ───────
     page         no page (404)
-    open         http://localhost:3002/
     pid          503
-    started      Thu Dec 31 21:00:20 2026, 1m ago
+    started      Thu Dec 31 21:00:20 2026
+    age          1m
     started by   zsh
     started with 3000, 3001
     listens at   *:3002
-    scope        network
-    used by      -
+
+  """
+
+// Each address of its own goes before that of this Mac.
+let all_of_3003 : str := """
+
+  node
+  ────
+    Mac     https://localhost:3003
+    Phone   https://192.0.2.7:3003
+
+  Process
+  ───────
+    page         no page (asks for https)
+    pid          505
+    started      Thu Dec 31 21:00:00 2026
+    age          2m
+    also has     3004
+    listens at   192.0.2.7:3003, 127.0.0.1:3003
+
+  """
+
+let all_of_3004 : str := """
+
+  node
+  ────
+    Mac     http://192.0.2.7:3004
+    Phone   http://192.0.2.7:3004
+
+  Process
+  ───────
+    page         not asked
+    pid          505
+    started      Thu Dec 31 21:00:00 2026
+    age          2m
+    also has     3003
+    listens at   192.0.2.7:3004
+
+  """
+
+// A page of a project that an agent has started, in a terminal and in a pipe.
+let cart : str := """
+  3001 shop/fix-cart web web.js - LAN claude 1080 - Cart - Shop
+  """
+
+let cart_in_colors : str := """
+
+  ^[1mCart - Shop^[0m
+  ^[2m───────────^[0m
+    Mac     ^]8;;http://localhost:3001/^\\^[4;34mhttp://localhost:3001^[0m^]8;;^\\
+    Phone   ^]8;;http://192.0.2.7:3001/^\\^[4;34mhttp://192.0.2.7:3001^[0m^]8;;^\\
+
+    ^[38;5;16;48;5;231m                                 ^[0m
+    ^[38;5;16;48;5;231m                                 ^[0m
+    ^[38;5;16;48;5;231m    █▀▀▀▀▀█ ▄▀ ▄█▄ ██ █▀▀▀▀▀█    ^[0m
+    ^[38;5;16;48;5;231m    █ ███ █ ▀███▀ ▀▀█ █ ███ █    ^[0m
+    ^[38;5;16;48;5;231m    █ ▀▀▀ █ █▄ ▄ █▄█▄ █ ▀▀▀ █    ^[0m
+    ^[38;5;16;48;5;231m    ▀▀▀▀▀▀▀ █▄▀ █ ▀ ▀ ▀▀▀▀▀▀▀    ^[0m
+    ^[38;5;16;48;5;231m    █▀▄▀▄ ▀█  █▄ █▄   ██▀ ▀▀▄    ^[0m
+    ^[38;5;16;48;5;231m     ▀█▀▄▄▀▀ ▀▀  ██ ▄ █▄▀  ▀▀    ^[0m
+    ^[38;5;16;48;5;231m    ▀▄█  █▀▀█▄▄▄█▀█▀█▄█▀ █▄▀█    ^[0m
+    ^[38;5;16;48;5;231m    ▀▄▄▀ ▄▀  █  █▄▄ ▀▄▄█ ▄▀▄▀    ^[0m
+    ^[38;5;16;48;5;231m    ▀▀▀ ▀▀▀ █ ▀▀ ▀█ █▀▀▀███ ▄    ^[0m
+    ^[38;5;16;48;5;231m    █▀▀▀▀▀█ ▀ █▄ █ ██ ▀ █▄▄▀▀    ^[0m
+    ^[38;5;16;48;5;231m    █ ███ █ ▄ ▀██▄▀▄██▀▀█ ▄ ▀    ^[0m
+    ^[38;5;16;48;5;231m    █ ▀▀▀ █ ▄█▀███▀██▀ ▀▀█▀ ▀    ^[0m
+    ^[38;5;16;48;5;231m    ▀▀▀▀▀▀▀ ▀▀▀▀  ▀ ▀ ▀▀   ▀▀    ^[0m
+    ^[38;5;16;48;5;231m                                 ^[0m
+    ^[38;5;16;48;5;231m                                 ^[0m
+
+  ^[1mProject^[0m
+  ^[2m───────^[0m
+    shop/fix-cart
+    ^[2mstarted 18m ago^[0m  ^[33mby Claude^[0m
+
+  ^[1mConnected now^[0m
+  ^[2m─────────────^[0m
+    Browser
+
+  ^[1mProcess^[0m
+  ^[2m───────^[0m
+    script       web.js
+    pid          3001
+    started      Sat Jan  2 21:00:00 2027
+    listens at   *:3001
+
+  """
+
+let cart_in_a_pipe : str := """
+
+  Cart - Shop
+  ───────────
+    Mac     http://localhost:3001
+    Phone   http://192.0.2.7:3001
+
+  Project
+  ───────
+    shop/fix-cart
+    started 18m ago  by Claude
+
+  Connected now
+  ─────────────
+    Browser
+
+  Process
+  ───────
+    script       web.js
+    pid          3001
+    started      Sat Jan  2 21:00:00 2027
+    listens at   *:3001
 
   """
 
@@ -471,9 +618,44 @@ let details :=
       expect (detail_of 3001 (ask.without (own "not web") (own ""))) "${all_of_3001}"
       expect (
         detail_of 3002 (ask.without (own "no page (404)") (own "http"))
-      ) "${all_of_3002}"
+      ) "${all_of_3002}";
+    with it "has the address where a port listens alone"
+      expect (
+        detail_of 3003 (ask.without (own "no page (asks for https)") (own "https"))
+      ) "${all_of_3003}"
+      expect (detail_of 3004 (ask.without (own "not asked") (own ""))) "${all_of_3004}";
+    with it "shows a page with a code in a terminal, and without one in a pipe"
+      expect (page_of true  true  80 cart) "${cart_in_colors}"
+      expect (page_of false false 80 cart) "${cart_in_a_pipe}";
+    with it "has no code without colors or a width"
+      expect (has_code (page_of false false 80 cart)) "no"
+      expect (has_code (page_of true  false 80 cart)) "no"
+      expect (has_code (page_of true  true  80 cart)) "yes"
   )
 
+let has_code : string -> string / alloc, diverge, fail oom :=
+  | page -> match text.has "48;5;231m" (string.view page) with
+    | true  -> "yes"
+    | false -> "no"
+
+// The view of the one port of a table. An escape is shown as ^.
+let page_of : bool -> bool -> u32 -> str -> string / alloc, diverge, fail oom, state :=
+  | colors scans columns table ->
+    match list.reverse (text.lines with_port nil table) with
+      | nil -> "nothing"
+      | (cons ((p, seen), _)) -> (
+        let lan  := copied (own "192.0.2.7");
+        let none := nil;
+        let runs := nil;
+        let all  := paint.text_of (
+          detail.shown colors scans columns (ref lan) (ref none) (ref runs) (ref p) (
+            ref seen
+          )
+        );
+        text.replace "\u{1b}" "^" (string.view all)
+      )
+
+// As in a pipe, where nobody knows the address of this Mac for the port 3002.
 let detail_of :
   u32 -> ask.answer -> string / alloc, diverge, fail oom, fs.read, state :=
   | number seen -> (
@@ -481,7 +663,10 @@ let detail_of :
     let runs := with no_file
       command.read (ref (argv.sealed "${running}")) (ref known);
     let all := ports.known sockets (ref links) (ref runs);
-    told number (ref all) (ref all) (ref runs) (ref seen)
+    let lan := match number with
+      | 3002 -> nothing ()
+      | _    -> copied (own "192.0.2.5");
+    told number (ref lan) (ref all) (ref all) (ref runs) (ref seen)
   )
 
 // No command line here names a file that is there.
@@ -490,9 +675,10 @@ let no_file : (() -> a / (existing, state, e)) -> a / (state, e) :=
   | x              -> x
 
 let told :
-  u32 -> ref (list ports.port) -> ref (list ports.port) -> ref (list command.process) ->
-    ref ask.answer -> string / alloc, diverge, fail oom :=
-  | _ nil _ _ _ -> "nothing"
-  | number (cons (p, _)) all runs seen when p.number = number ->
-    paint.text_of (detail.shown all runs p seen)
-  | number (cons (_, rest)) all runs seen -> told number rest all runs seen
+  u32 -> ref safe -> ref (list ports.port) -> ref (list ports.port) ->
+    ref (list command.process) -> ref ask.answer ->
+    string / alloc, diverge, fail oom, state :=
+  | _ _ nil _ _ _ -> "nothing"
+  | number lan (cons (p, _)) all runs seen when p.number = number ->
+    paint.text_of (detail.shown false false 100 lan all runs p seen)
+  | number lan (cons (_, rest)) all runs seen -> told number lan rest all runs seen

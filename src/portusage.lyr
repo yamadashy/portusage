@@ -2,7 +2,7 @@
 // all that is known about one of them.
 let env.core.(
   arith.(div),
-  bool.(false, true),
+  bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, ref),
@@ -15,13 +15,13 @@ let env.std.(
   host.(argument, exit, failure, print, success, warn),
   list,
   list.(cons, list, nil),
-  option, text,
+  num.u32, option, text,
 )
 let env.(
   ask, asking,
   command.(process),
   detail, groups, label,
-  label.(joined, own, safe, view),
+  label.(joined, own, safe, safe_str, view),
   lsof.(link, port_in, socket, tcp_port),
   memory, paint,
   paint.(line, plain),
@@ -39,7 +39,8 @@ let help : str := """
   who is connected at this moment. The age is that of the process.
 
   A port with LAN accepts connections from other devices. One with by Claude or by Codex
-  was started by that agent.
+  was started by that agent. In a terminal, the page of one port has a code that opens it
+  on a phone in the same network.
 
   A server gets one request for its page after its start. The answer is remembered in
   ~/Library/Caches/portusage/.
@@ -95,13 +96,15 @@ let printed : string -> exit / io :=
     | err _ -> failure 1
 
 // What one look at this Mac has found: the ports to show, the others if only one is
-// shown, the programs, and the file of answers as it was before.
+// shown, whether that one listens at every address, the programs, and the file of answers
+// as it was before.
 let look := (
-  ports     : list port,
-  others    : list port,
-  processes : list process,
-  folder    : string,
-  file      : string,
+  ports         : list port,
+  is_everywhere : bool,
+  others        : list port,
+  processes     : list process,
+  folder        : string,
+  file          : string,
 )
 
 // Look at all ports, or at the one that is wanted. The build writes down twice what
@@ -118,17 +121,21 @@ let found :
   option tcp_port -> list socket -> ref (list link) -> list process ->
     look / alloc, fail oom, fs.read, process, state :=
   | wanted sockets links processes -> (
+    let is_everywhere := match wanted with
+      | some number -> ports.is_everywhere number (ref sockets)
+      | none        -> false;
     let known := ports.known sockets links (ref processes);
     let (chosen, others) := chosen_from wanted known;
     let home   := run.home ();
     let folder := memory.folder_in (string.view home);
     let file   := memory.text_in   (string.view folder);
     look (
-      ports     := chosen,
-      others    := others,
-      processes := processes,
-      folder    := folder,
-      file      := file,
+      ports         := chosen,
+      is_everywhere := is_everywhere,
+      others        := others,
+      processes     := processes,
+      folder        := folder,
+      file          := file,
     )
   )
 
@@ -146,7 +153,8 @@ let with_port :
   | number (chosen, others) p when p.number = number -> (cons (p, chosen), others)
   | _ (chosen, others) p -> (chosen, cons (p, others))
 
-// For one port nothing counts as remembered, so it is always asked.
+// For one port nothing counts as remembered, so it is always asked. Only there the address
+// of this Mac matters, and only if the port listens at every address.
 let asked_at :
   option tcp_port -> look ->
     ending / alloc, async, diverge, fail oom, io, net, process, state :=
@@ -154,21 +162,23 @@ let asked_at :
     let before := match wanted with
       | none   -> memory.read (string.view l.file)
       | some _ -> nil;
-    let answers := asking.all ask.page (ref before) (ref l.ports);
-    told wanted l answers
+    let first  := future (asking.all ask.page (ref before) (ref l.ports));
+    let second := future (run.lan_if l.is_everywhere);
+    let (answers, lan) := (join (first, second)).await;
+    told wanted l answers (ref lan)
   )
 
 // What the file remembers is read once more here, since both views change it.
 let told :
-  option tcp_port -> look -> list ask.answer ->
+  option tcp_port -> look -> list ask.answer -> ref safe ->
     ending / alloc, fail oom, io, process, state :=
-  | none _ nil          -> nowhere ()
-  | (some number) _ nil -> unheard number
-  | wanted l answers -> (
+  | none _ nil _          -> nowhere ()
+  | (some number) _ nil _ -> unheard number
+  | wanted l answers lan -> (
     let seen  := list.zip answers l.ports;
     let lines := match wanted with
       | none   -> table (ref l.processes) (ref seen)
-      | some _ -> details (ref l.others) (ref l.processes) (ref seen);
+      | some _ -> details lan (ref l.others) (ref l.processes) (ref seen);
     let before := memory.read (string.view l.file);
     let next   := memory.renewed (ref before) (ref l.processes) (ref seen);
     match text.equal (string.view l.file) (memory.text_of next) with
@@ -201,8 +211,15 @@ let table :
     groups.shown colors columns processes seen
   )
 
+// Without a width there is no code, since a terminal that is too narrow tears it apart.
 let details :
-  ref (list port) -> ref (list process) -> ref (list (port, ask.answer)) ->
-    line / alloc, fail oom :=
-  | _ _ nil -> paint.blank ()
-  | others processes (cons ((p, answer), _)) -> detail.shown others processes p answer
+  ref safe -> ref (list port) -> ref (list process) -> ref (list (port, ask.answer)) ->
+    line / alloc, fail oom, io, process, state :=
+  | _ _ _ nil -> paint.blank ()
+  | lan others processes (cons ((p, answer), _)) -> (
+    let colors := run.colors ();
+    let (scans, columns) := match run.columns () with
+      | some found -> (colors, u32.least groups.widest found)
+      | none       -> (false, groups.widest);
+    detail.shown colors scans columns lan others processes p answer
+  )
