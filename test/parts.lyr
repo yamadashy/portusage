@@ -278,7 +278,7 @@ let named : str := """
   p501
   cnode
   p502
-  cpython3.12
+  cPython
   p503
   c2.0.1
   p504
@@ -344,6 +344,7 @@ let files : str := """
   /code/my web server.js
   /code/庭 é.js
   /code/apps/search/src/index.ts
+  /code/apps/cart/src/Index.js
   /code/tools/hook.js
   /code/tools/run me
 
@@ -391,6 +392,7 @@ let commands :=
     expect (
       ran "apps/search/src/index.ts"
     ) "index.ts, search, /code/apps/search/src/index.ts"
+    expect (ran "apps/cart/src/Index.js") "Index.js, cart, /code/apps/cart/src/Index.js"
     expect (ran "gone.js") "node, node, "
     expect (ran "-m http.server") "http.server, http.server, http.server"
     expect (

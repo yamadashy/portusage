@@ -16,6 +16,7 @@ let env.core.(
   universe.(type),
 )
 let env.std.(fs.path, list, list.(cons, list, nil), num.u32, text, text.ascii, vec)
+let env.octets.(among)
 
 // The path itself if a file is there, and none if not. This is all that this file can
 // know of the disk. Who calls it says how to find out.
@@ -196,24 +197,15 @@ let argument := (
   | operand
 )
 
+let with_value :
+  str := "-r --require --import --loader --env-file --conditions -C -W -X"
+
 // Code in an argument is no script, so nothing behind it counts.
 let kind_of : str -> argument :=
-  | ""             -> ends
-  | "-e"           -> ends
-  | "--eval"       -> ends
-  | "-p"           -> ends
-  | "--print"      -> ends
-  | "-c"           -> ends
-  | "-m"           -> module
-  | "-r"           -> pair
-  | "--require"    -> pair
-  | "--import"     -> pair
-  | "--loader"     -> pair
-  | "--env-file"   -> pair
-  | "--conditions" -> pair
-  | "-C"           -> pair
-  | "-W"           -> pair
-  | "-X"           -> pair
+  | ""   -> ends
+  | "-m" -> module
+  | word when among " " "-e --eval -p --print -c" word -> ends
+  | word when among " " with_value word                -> pair
   | word when text.starts "-" word -> flag
   | _                              -> operand
 
