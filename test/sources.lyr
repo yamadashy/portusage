@@ -1,14 +1,15 @@
 // Tests where the program does what. Its types say that a function may call, start or
 // write something, but not whom or what. So this reads the sources.
 let env.core.(
-  bool.(bool, false, true),
+  array.(slice),
+  bool.(bool, decide_bool, false, true),
   effect.(diverge, fail),
   failure.(oom),
   mem.(alloc, ref),
-  num.(u32),
+  num.(u8, u32),
   option.(none, some),
   result.(err, ok),
-  text.(str, string),
+  text.(bytes, str, string),
 )
 let env.std.(cmp, fs, fs.path, list, testing.(expect, it, suite), text)
 
@@ -37,6 +38,10 @@ let main :=
       expect (after_first "fs.write" "portusage") "once"
     with it "has the sequences for a terminal in one file"
       expect (files_with "\\u{1b}") "paint "
+    with it "takes for safe what stands in the source, and no other text without a look"
+      expect (not_fixed ()) ""
+    with it "prints in one file"
+      expect (files_with " print ") "portusage "
     with it "subtracts in the layout in one file, but for the counters of its loops"
       expect (subtracting "minus detail flow groups label paint") "minus "
 
@@ -61,6 +66,61 @@ let with_file :
       | true  -> "${so_far}${name} "
       | false -> so_far
   )
+
+// The files that call label.own with something else than a text that stands there.
+let not_fixed : () -> string / alloc, diverge, fail oom, fs.read :=
+  | () -> match fs.glob "*.lyr" "src" with
+    | err _    -> "no folder src"
+    | ok files -> (
+      let sorted := list.sort by_name files;
+      list.look with_open_door "" (ref sorted)
+    )
+
+let with_open_door :
+  string -> ref string -> string / alloc, diverge, fail oom, fs.read :=
+  | so_far path -> (
+    let name := path.stem (string.view path);
+    let code := code_of name;
+    match text.equal name "label" ∨ only_fixed (string.view code) with
+      | true  -> so_far
+      | false -> "${so_far}${name} "
+  )
+
+let only_fixed : str -> bool / diverge :=
+  | code -> match text.cut "own" code with
+    | none -> true
+    | some (front, rest) ->
+      match in_word front rest ∨ is_import front ∨ is_fixed rest with
+        | true  -> only_fixed rest
+        | false -> false
+
+// Whether these letters are a part of another word, as in shown or owner.
+let in_word : str -> str -> bool :=
+  | front rest -> ends_in_letter (str.bytes front) ∨ has_letter 0 (str.bytes rest)
+
+let ends_in_letter : bytes -> bool :=
+  | data when 0 < slice.len data -> has_letter (slice.len data - 1) data
+  | _                            -> false
+
+let has_letter : u32 -> bytes -> bool :=
+  | at data when at < slice.len data -> is_letter data[at]
+  | _ _ -> false
+
+let is_letter : u8 -> bool :=
+  | c -> 96 < c ∧ c < 123 ∨ decide_bool (c = 95)
+
+// The name alone in a list of imports. Behind another name there a comma follows it.
+let is_import : str -> bool :=
+  | front -> match text.drop_end "label.(" front with
+    | some _ -> true
+    | none   -> false
+
+let is_fixed : str -> bool :=
+  | rest -> match text.drop_start " \"" rest with
+    | none -> text.starts "," rest
+    | some later -> match text.cut "\"" later with
+      | none            -> false
+      | some (words, _) -> ¬(text.has "\${" words)
 
 // A file without its comments.
 let code_of : str -> string / alloc, diverge, fail oom, fs.read :=

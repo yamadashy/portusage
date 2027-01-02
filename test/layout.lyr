@@ -11,7 +11,13 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(list, list.(cons, list, nil), num.u32, testing.(expect, it, suite), text)
-let env.(ask, argv, command, argv.(existing), detail, groups, lsof, ports)
+let env.(
+  ask, argv, command,
+  argv.(existing),
+  detail, groups,
+  label.(bare, copied, nothing, own, safe, view),
+  lsof, paint, ports,
+)
 
 // A port on each line: its number, project, name, script, the value of --name, whether it
 // is open to other devices, who has started it, its age, a process that is connected, and
@@ -216,7 +222,7 @@ let shown : bool -> u32 -> str -> string / alloc, diverge, fail oom :=
   | colors columns table -> (
     let seen := list.reverse (text.lines with_port nil table);
     let runs := cons (client (), nil);
-    let all  := groups.shown colors columns (ref runs) (ref seen);
+    let all  := paint.text_of (groups.shown colors columns (ref runs) (ref seen));
     text.replace "\u{1b}" "^" (string.view all)
   )
 
@@ -227,37 +233,69 @@ let with_port :
   | so_far line -> (
     let (number, line) := word line;
     let (project, line) := word line;
+    let (names, line) := names_of (project_of project) line;
+    let (title, facts) := facts_of project line;
+    cons (row_of (read number) names facts title, so_far)
+  )
+
+// What a port is, its name, its script, the value of --name and its project.
+let names := (safe, safe, safe, safe, safe)
+
+let names_of : str -> str -> (names, str) / alloc, fail oom :=
+  | project line -> (
     let (name, line) := word line;
     let (script, line) := word line;
     let (called, line) := word line;
+    ((fixed name, fixed name, fixed script, fixed called, fixed project), line)
+  )
+
+// Whether it is open to others, its age, who is connected, and who has started it.
+let facts := (bool, u32, list u32, command.agent)
+
+let facts_of : str -> str -> (str, facts) / alloc, fail oom :=
+  | project line -> (
     let (lan, line) := word line;
     let (by, line) := word line;
     let (age, line) := word line;
     let (caller, title) := word line;
-    let number := read number;
-    let p      := ports.port (
+    (
+      text.trim title,
+      (text.equal lan "LAN", read age, callers_of (read caller), agent_of project by),
+    )
+  )
+
+let row_of :
+  u32 -> names -> facts -> str -> (ports.port, ask.answer) / alloc, fail oom :=
+  | number names facts title -> (port_of number names facts, answer_of title)
+
+let port_of : u32 -> names -> facts -> ports.port / alloc, fail oom :=
+  | number (what, name, script, called, project) (network, age, callers, agent) -> (
+    let file := "${bare (view script)}";
+    ports.port (
       number  := number,
       pid     := number,
       parent  := 1,
       others  := nil,
-      what    := "${name}",
-      name    := "${name}",
-      script  := "${script}",
-      file    := "${script}",
-      called  := "${called}",
-      project := "${project_of project}",
-      branch  := "",
-      network := text.equal lan "LAN",
-      age     := read age,
-      started := "",
-      users   := "",
-      callers := callers_of (read caller),
-      places  := "",
+      what    := what,
+      name    := name,
+      script  := script,
+      file    := file,
+      called  := called,
+      project := project,
+      branch  := nothing (),
+      network := network,
+      age     := age,
+      started := nothing (),
+      users   := nothing (),
+      callers := callers,
+      places  := nothing (),
       way     := 4,
-      agent   := agent_of project by,
-    );
-    cons ((p, answer_of (text.trim title)), so_far)
+      agent   := agent,
+    )
   )
+
+let fixed : str -> safe / alloc, fail oom :=
+  | words -> copied (own words)
 
 // The next word of a line, or "" for a -.
 let word : str -> (str, str) :=
@@ -286,19 +324,9 @@ let agent_of : str -> str -> command.agent :=
   | _ _        -> command.nobody
 
 let answer_of : str -> ask.answer / alloc, fail oom :=
-  | "."   -> ask.without "no page (404)" "http"
-  | "-"   -> page ""
-  | title -> page title
-
-let page : str -> ask.answer / alloc, fail oom :=
-  | title ->
-    ask.answer (
-      page   := true,
-      title  := "${title}",
-      said   := "",
-      server := "",
-      scheme := "http"
-    )
+  | "."   -> ask.without (own "no page (404)") (own "http")
+  | "-"   -> ask.paged (nothing ())
+  | title -> ask.paged (copied (own title))
 
 // A program that is connected and has no port.
 let client : () -> command.process / alloc, fail oom :=
@@ -307,12 +335,12 @@ let client : () -> command.process / alloc, fail oom :=
       pid     := 9000,
       parent  := 1,
       age     := 5,
-      started := "",
-      what    := "Browser",
-      name    := "Browser",
-      script  := "",
+      started := nothing (),
+      what    := copied (own "Browser"),
+      name    := copied (own "Browser"),
+      script  := nothing (),
       file    := "",
-      called  := "",
+      called  := nothing (),
       runtime := false,
       app     := true,
       folder  := "",
@@ -435,10 +463,12 @@ let all_of_3002 : str := """
 let details :=
   | () -> (
     with it "tells all about a port"
-      expect (detail_of 3000 (page "Garden plan")) "${all_of_3000}";
+      expect (detail_of 3000 (ask.paged (copied (own "Garden plan")))) "${all_of_3000}";
     with it "tells about a port without a page"
-      expect (detail_of 3001 (ask.without "not web" "")) "${all_of_3001}"
-      expect (detail_of 3002 (ask.without "no page (404)" "http")) "${all_of_3002}"
+      expect (detail_of 3001 (ask.without (own "not web") (own ""))) "${all_of_3001}"
+      expect (
+        detail_of 3002 (ask.without (own "no page (404)") (own "http"))
+      ) "${all_of_3002}"
   )
 
 let detail_of :
@@ -461,5 +491,5 @@ let told :
     ref ask.answer -> string / alloc, diverge, fail oom :=
   | _ nil _ _ _ -> "nothing"
   | number (cons (p, _)) all runs seen when p.number = number ->
-    detail.shown all runs p seen
+    paint.text_of (detail.shown all runs p seen)
   | number (cons (_, rest)) all runs seen -> told number rest all runs seen

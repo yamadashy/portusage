@@ -14,27 +14,32 @@ let env.std.(list, list.(cons, list, nil), num.u32, text, text.grapheme)
 let env.(
   ask,
   command.(agent, by, process),
-  flow, label, minus, paint,
-  paint.(blue, bold, faint, line, plain, purple, web, yellow),
+  flow, label,
+  label.(
+    bare, copied, copy_of, joined, nothing, number, own, safe, safe_str, same, view,
+  ),
+  minus, paint,
+  paint.(blue, bold, faint, line, plain, purple, yellow),
   ports,
   ports.(port),
-  words
+  words,
 )
 
 // What one line says of a port. title is that of a page, name what the row is called, and
-// users the names of those connected to it. folded says that it shares a line, and mark who
+// users the names of those connected to it. file is the real path of the script, which is
+// compared and never shown. folded says that it shares a line, and mark who
 // has started it.
 let row := (
   port    : u32,
-  project : string,
+  project : safe,
   apart   : bool,
   network : bool,
   age     : u32,
   page    : bool,
-  name    : string,
-  script  : string,
+  name    : safe,
+  script  : safe,
   file    : string,
-  users   : string,
+  users   : safe,
   folded  : bool,
   mark    : agent,
 )
@@ -67,35 +72,37 @@ let {pub} widest : u32 := 100
 
 let {pub} shown :
   bool -> u32 -> ref (list process) -> ref (list (port, ask.answer)) ->
-    string / alloc, fail oom :=
+    line / alloc, fail oom :=
   | colors columns processes seen -> (
     let columns := u32.least widest columns;
     let rows    := list.reverse (list.look (with_row processes seen) nil seen);
     let titles  := list.fold in_order nil (list.look with_group nil (ref rows));
     let w       := places_for columns (ref rows);
-    ""
-      |> section colors "🌐 Open in Browser:" (
-        pages_of colors (ref w) (ref rows) (ref titles) ""
-      )
-      |> section colors "📦 Running in Background:" (
-        rest_of colors columns (ref titles) (ref rows)
-      )
-      |> section colors "💻 Mac and Apps:" (apps_of colors columns (ref rows))
+    let pages   := pages_of colors (ref w) (ref rows) (ref titles) (paint.blank ());
+    let rest    := rest_of colors columns (ref titles) (ref rows);
+    let apps    := apps_of colors columns (ref rows);
+    let first   := paint.blank () |> section colors (own "🌐 Open in Browser:") pages;
+    let second  := first |> section colors (own "📦 Running in Background:") rest;
+    second |> section colors (own "💻 Mac and Apps:") apps
   )
 
 // A blank line, a title with a rule as wide as it is, and what belongs there. An empty
 // one is left out.
-let section : bool -> str -> string -> string -> string / alloc, fail oom :=
-  | _ _ "" so_far -> so_far
-  | colors title content so_far -> (
-    let rule := text.repeat (grapheme.columns title) "─";
-    let head :=
-      paint.blank ()
-        |> paint.word colors bold 0 title
-        |> paint.ended;
-    let rule := paint.on colors faint (string.view rule);
-    "${so_far}\n${head}${rule}\n${content}"
-  )
+let section : bool -> safe_str -> line -> line -> line / alloc, fail oom :=
+  | colors title content so_far -> match paint.is_blank content with
+    | true  -> so_far
+    | false -> (
+      let head :=
+        so_far
+          |> paint.ended
+          |> paint.word colors bold 0 title;
+      let wide := paint.width head;
+      let rule :=
+        head
+          |> paint.ended
+          |> paint.rule colors wide;
+      paint.behind (paint.ended rule) content
+    )
 
 // From here on: the facts of a row.
 
@@ -106,15 +113,15 @@ let with_row :
     let folded := is_folded seen p a;
     let new    := row (
       port    := p.number,
-      project := "${p.project}",
+      project := copy_of p.project,
       apart   := ports.is_apart p,
       network := p.network,
       age     := p.age,
       page    := a.page,
-      name    := name_of seen p a,
+      name    := copied (name_of seen p a),
       script  := script_of folded p,
       file    := "${p.file}",
-      users   := list.look (with_user processes seen p) "" (ref p.callers),
+      users   := list.look (with_user processes seen p) (nothing ()) (ref p.callers),
       folded  := folded,
       mark    := p.agent,
     );
@@ -122,19 +129,17 @@ let with_row :
   )
 
 let name_of :
-  ref (list (port, ask.answer)) -> ref port -> ref ask.answer ->
-    string / alloc, fail oom :=
-  | seen p a -> match (a.page, string.view a.title) with
-    | (true, title) when 0 < str.len title -> "${title}"
-    | _ -> match (is_folded seen p a, string.view p.called) with
-      | (true, called) when 0 < str.len called -> "${called}"
-      | _                                      -> "${p.name}"
+  ref (list (port, ask.answer)) -> ref {r} port -> ref {r} ask.answer -> safe_str :=
+  | _ _ a when a.page ∧ has a.title                 -> view a.title
+  | seen p a when is_folded seen p a ∧ has p.called -> view p.called
+  | _ p _ -> view p.name
 
-let script_of : bool -> ref port -> string / alloc, fail oom :=
-  | folded p -> match (folded, string.view p.called) with
-    | (true, _)   -> "${p.script}"
-    | (_, "")     -> "${p.script}"
-    | (_, called) -> "${p.script} ${called}"
+let has : ref safe -> bool :=
+  | words -> 0 < str.len (bare (view words))
+
+let script_of : bool -> ref port -> safe / alloc, fail oom :=
+  | folded p when folded ∨ ¬(has p.called) -> copy_of p.script
+  | _ p -> joined (view p.script) (own " ") (view p.called)
 
 // Three rows or more of one script and one mark that have no page say little on their own.
 let is_folded : ref (list (port, ask.answer)) -> ref port -> ref ask.answer -> bool :=
@@ -151,41 +156,41 @@ let counted : ref port -> u32 -> ref (port, ask.answer) -> u32 :=
 let same_script : ref port -> ref port -> bool :=
   | p q ->
     text.equal (string.view p.file) (string.view q.file)
-      ∧ text.equal (string.view p.project) (string.view q.project)
-      ∧ text.equal (by p.agent) (by q.agent)
+      ∧ same (view p.project) (view q.project)
+      ∧ same_agent p.agent q.agent
 
 // A user that listens itself has the name of its own row, with the project before it if
 // that is another one.
 let with_user :
-  ref (list process) -> ref (list (port, ask.answer)) -> ref port -> string ->
-    ref u32 -> string / alloc, fail oom :=
+  ref (list process) -> ref (list (port, ask.answer)) -> ref port -> safe -> ref u32 ->
+    safe / alloc, fail oom :=
   | processes seen p so_far pid -> (
     let name := user_named processes seen p (u32 pid);
-    ports.with_name (string.view name) so_far
+    ports.with_name (view name) so_far
   )
 
 let user_named :
   ref (list process) -> ref (list (port, ask.answer)) -> ref port -> u32 ->
-    string / alloc, fail oom :=
+    safe / alloc, fail oom :=
   | processes seen p pid -> (
     let paged := row_named pid true  p seen seen;
     let other := row_named pid false p seen seen;
-    match (string.view paged, string.view other) with
+    match (bare (view paged), bare (view other)) with
       | ("", "") -> own_name pid processes
       | ("", _)  -> other
       | _        -> paged
   )
 
-let own_name : u32 -> ref (list process) -> string / alloc, fail oom :=
+let own_name : u32 -> ref (list process) -> safe / alloc, fail oom :=
   | pid processes -> match ports.find pid processes with
-    | some known -> "${known.name}"
-    | none       -> ""
+    | some known -> copy_of known.name
+    | none       -> nothing ()
 
 // The name of the first row of a process, or of the first one with a page, or "".
 let row_named :
   u32 -> bool -> ref port -> ref (list (port, ask.answer)) ->
-    ref (list (port, ask.answer)) -> string / alloc, fail oom :=
-  | _ _ _ _ nil -> ""
+    ref (list (port, ask.answer)) -> safe / alloc, fail oom :=
+  | _ _ _ _ nil -> nothing ()
   | pid paged p seen (cons ((q, a), rest)) -> (
     match (decide_bool (q.pid = pid), paged ∧ ¬a.page) with
       | (true, false) -> called_from seen p q a
@@ -194,24 +199,23 @@ let row_named :
 
 let called_from :
   ref (list (port, ask.answer)) -> ref port -> ref port -> ref ask.answer ->
-    string / alloc, fail oom :=
+    safe / alloc, fail oom :=
   | seen p q a -> (
     let name := name_of seen q a;
-    match string.view q.project with
-      | "" -> name
-      | project when text.equal project (string.view p.project) -> name
-      | project -> "${project} ${name}"
+    match has q.project ∧ ¬(same (view q.project) (view p.project)) with
+      | true  -> joined (view q.project) (own " ") name
+      | false -> copied name
   )
 
 // From here on: the groups.
 
 // A project, the age of its newest row as one reads it, and its lowest port.
 let with_group :
-  list (string, u32, u32) -> ref row -> list (string, u32, u32) / alloc, fail oom :=
+  list (safe, u32, u32) -> ref row -> list (safe, u32, u32) / alloc, fail oom :=
   | so_far r when r.apart -> so_far
-  | nil r                 -> cons (("${r.project}", words.rounded r.age, r.port), nil)
+  | nil r -> cons ((copy_of r.project, words.rounded r.age, r.port), nil)
   | (cons ((project, age, port), rest)) r -> (
-    match text.equal (string.view project) (string.view r.project) with
+    match same (view project) (view r.project) with
       | true  -> (
         let age := u32.least age (words.rounded r.age);
         cons ((project, age, u32.least port r.port), rest)
@@ -219,10 +223,10 @@ let with_group :
       | false -> cons ((project, age, port), with_group rest r)
   )
 
-// The newest one first, and of two that read alike the one with the lowest port.
+// The newest one first, and of two that read same the one with the lowest port.
 let in_order :
-  list (string, u32, u32) -> (string, u32, u32) ->
-    list (string, u32, u32) / alloc, fail oom :=
+  list (safe, u32, u32) -> (safe, u32, u32) ->
+    list (safe, u32, u32) / alloc, fail oom :=
   | nil new -> cons (new, nil)
   | (cons ((project, age, port), rest)) (name, newer, lower) -> (
     match newer < age ∨ decide_bool (newer = age) ∧ lower < port with
@@ -234,78 +238,71 @@ let in_order :
 
 // Those of the projects, and then those of the other programs.
 let pages_of :
-  bool -> ref places -> ref (list row) -> ref (list (string, u32, u32)) -> string ->
-    string / alloc, fail oom :=
-  | colors w rows nil so_far -> pages_in colors w true "" rows so_far
-  | colors w rows (cons ((project, _, _), rest)) so_far -> (
-    let project := string.view project;
-    pages_of colors w rows rest (pages_in colors w false project rows so_far)
-  )
+  bool -> ref places -> ref (list row) -> ref (list (safe, u32, u32)) -> line ->
+    line / alloc, fail oom :=
+  | colors w rows nil so_far -> pages_in colors w true (own "") rows so_far
+  | colors w rows (cons ((project, _, _), rest)) so_far ->
+    pages_of colors w rows rest (pages_in colors w false (view project) rows so_far)
 
 let pages_in :
-  bool -> ref places -> bool -> str -> ref (list row) -> string ->
-    string / alloc, fail oom :=
+  bool -> ref places -> bool -> safe_str -> ref (list row) -> line ->
+    line / alloc, fail oom :=
   | _ _ _ _ nil so_far -> so_far
   | colors w apart project (cons (r, rest)) so_far -> (
     let next := match r.page ∧ is_of apart project r with
       | false -> so_far
-      | true  -> "${so_far}${page_line colors w r}";
+      | true  -> paint.behind so_far (page_line colors w r);
     pages_in colors w apart project rest next
   )
 
-let is_of : bool -> str -> ref row -> bool :=
+let is_of : bool -> safe_str -> ref row -> bool :=
   | true _ r        -> r.apart
-  | false project r -> ¬r.apart ∧ text.equal project (string.view r.project)
+  | false project r -> ¬r.apart ∧ same project (view r.project)
 
 // The address is never cut.
-let page_line : bool -> ref places -> ref row -> string / alloc, fail oom :=
-  | colors w r -> (
-    let url := "http://localhost:${r.port}";
+let page_line : bool -> ref places -> ref row -> line / alloc, fail oom :=
+  | colors w r ->
     paint.blank ()
-      |> paint.put 2 (string.view url) (
-        paint.link colors r.port (paint.on colors web (string.view url))
-      )
+      |> paint.address colors 2 r.port
       |> lowered w.below
       |> page_cells colors w r
       |> paint.ended
-  )
 
 // A program without a project has its marks in the place of one.
 let page_cells : bool -> ref places -> ref row -> line -> line / alloc, fail oom :=
   | colors w r so_far -> (
-    let title   := label.fit w.title (string.view r.name);
+    let title   := label.fit w.title (view r.name);
+    let named   := so_far |> paint.word colors plain w.first (view title);
     let project := match w.project with
-      | 0 -> ""
-      | n -> label.fit n (string.view (project_of r));
+      | 0 -> nothing ()
+      | n -> label.fit n (project_of r);
+    let placed := named |> paint.word colors plain w.second (view project);
+    let age    := age_if (¬r.apart) r.age;
+    let aged   := placed |> paint.word colors faint w.third (view age);
+    let marks  := marks_of r;
     let column := match r.apart with
       | true  -> w.second
       | false -> w.fourth;
-    so_far
-      |> paint.word colors plain w.first (string.view title)
-      |> paint.word colors plain w.second (string.view project)
-      |> paint.word colors faint w.third (string.view (age_of r))
-      |> paint.word colors yellow column (string.view (marks_of r))
+    aged |> paint.word colors yellow column (view marks)
   )
 
 let lowered : bool -> line -> line / alloc, fail oom :=
   | false so_far -> so_far
-  | true so_far  -> paint.line (text := "${so_far.text}\n", at := 0)
+  | true so_far  -> paint.ended so_far
 
-let project_of : ref row -> string / alloc, fail oom :=
-  | r when r.apart -> ""
-  | r -> match string.view r.project with
-    | ""   -> "no project"
-    | name -> "${name}"
+let project_of : ref row -> safe_str :=
+  | r when r.apart -> own ""
+  | r              -> or_none (view r.project)
 
-let age_of : ref row -> string / alloc, fail oom :=
-  | r when r.apart -> ""
-  | r              -> words.age r.age
+let or_none : safe_str -> safe_str :=
+  | project -> match bare project with
+    | "" -> own "no project"
+    | _  -> project
 
-let marks_of : ref row -> string / alloc, fail oom :=
-  | r -> match (lan_of r, by r.mark) with
-    | (lan, "")   -> "${lan}"
-    | ("",  mark) -> "${mark}"
-    | (lan, mark) -> "${lan}  ${mark}"
+let marks_of : ref row -> safe / alloc, fail oom :=
+  | r when r.network ∧ is_marked r -> joined (lan_of r) (own "  ") (by r.mark)
+  | r when r.network               -> copied (lan_of r)
+  | r -> copied (by r.mark)
 
 let places_for : u32 -> ref (list row) -> places / alloc, fail oom :=
   | columns rows -> (
@@ -337,7 +334,7 @@ let places_for : u32 -> ref (list row) -> places / alloc, fail oom :=
 let shared : u32 -> u32 -> u32 -> (u32, u32) :=
   | room title project when room < 20 ∧ room < title + project -> (
     u32.least title room,
-    0
+    0,
   )
   | room title project -> (
     let title := u32.least title (minus.or_0 room (u32.least project (room >> 1)));
@@ -348,103 +345,123 @@ let shared : u32 -> u32 -> u32 -> (u32, u32) :=
 let wider_page :
   (u32, u32, u32, u32, u32) -> ref row -> (u32, u32, u32, u32, u32) / alloc, fail oom :=
   | (url, title, project, age, marks) r when r.page -> (
-    let number := "${r.port}";
-    (
-      u32.greatest url (17 + str.len (string.view number)),
-      u32.greatest title (grapheme.columns (string.view r.name)),
-      wider project (project_of r),
-      wider age     (age_of     r),
-      wider marks   (marks_of   r),
-    )
+    u32.greatest url (17 + columns_of_number r.port),
+    u32.greatest title (columns_of (view r.name)),
+    u32.greatest project (columns_of (project_of r)),
+    u32.greatest age   (columns_of_age   r),
+    u32.greatest marks (columns_of_marks r),
   )
   | so_far _ -> so_far
 
-let wider : u32 -> string -> u32 :=
-  | so_far words -> u32.greatest so_far (grapheme.columns (string.view words))
+let columns_of : safe_str -> u32 :=
+  | words -> grapheme.columns (bare words)
+
+let columns_of_number : u32 -> u32 / alloc, fail oom :=
+  | n -> (
+    let digits := number n;
+    columns_of (view digits)
+  )
+
+let columns_of_age : ref row -> u32 / alloc, fail oom :=
+  | r -> (
+    let age := age_if (¬r.apart) r.age;
+    columns_of (view age)
+  )
+
+let columns_of_marks : ref row -> u32 / alloc, fail oom :=
+  | r -> (
+    let marks := marks_of r;
+    columns_of (view marks)
+  )
 
 // From here on: the other ports of the projects.
 
 let rest_of :
-  bool -> u32 -> ref (list (string, u32, u32)) -> ref (list row) ->
-    string / alloc, fail oom :=
+  bool -> u32 -> ref (list (safe, u32, u32)) -> ref (list row) ->
+    line / alloc, fail oom :=
   | colors columns titles rows -> (
     let (sizes, short) := sizes_for columns rows;
-    list.look (with_block colors columns (ref sizes) (ref short) rows) "" titles
+    list.look (
+      with_block colors columns (ref sizes) (ref short) rows
+    ) (paint.blank ()) titles
   )
 
 let with_block :
-  bool -> u32 -> ref widths -> ref widths -> ref (list row) -> string ->
-    ref (string, u32, u32) -> string / alloc, fail oom :=
-  | colors columns w short rows above (project, _, _) -> (
-    let project := string.view project;
+  bool -> u32 -> ref widths -> ref widths -> ref (list row) -> line ->
+    ref (safe, u32, u32) -> line / alloc, fail oom :=
+  | colors columns w short rows above (owned, _, _) -> (
+    let project := view owned;
     match list.any (is_in project) rows with
       | false -> above
       | true  -> (
         let mixed := has_mixed project rows;
-        let gap   := match string.view above with
-          | "" -> ""
-          | _  -> "\n";
+        let start := match paint.is_blank above with
+          | true  -> above
+          | false -> paint.ended above;
         let head  := title_line colors columns (first_age project rows) mixed project;
-        let lines := list.look (with_line colors w short project mixed) "" rows;
-        let folds := list.look (with_fold colors columns project mixed rows) "" rows;
-        "${above}${gap}${head}${lines}${folds}"
+        let lines := list.look (
+          with_line colors w short project mixed
+        ) (paint.behind start head) rows;
+        list.look (with_fold colors columns project mixed rows) lines rows
       )
   )
 
-let is_in : str -> ref row -> bool :=
+let is_in : safe_str -> ref row -> bool :=
   | project r -> ¬r.page ∧ is_of false project r
 
 // The age that all rows of a project show, or that of the first one.
-let first_age : str -> ref (list row) -> u32 :=
+let first_age : safe_str -> ref (list row) -> u32 :=
   | _ nil -> 0
   | project (cons (r, _)) when is_in project r -> r.age
   | project (cons (_, rest)) -> first_age project rest
 
-let has_mixed : str -> ref (list row) -> bool :=
+let has_mixed : safe_str -> ref (list row) -> bool :=
   | project rows -> list.any (is_of_age project (first_age project rows)) rows
 
-let is_of_age : str -> u32 -> ref row -> bool :=
+let is_of_age : safe_str -> u32 -> ref row -> bool :=
   | project age r ->
     is_in project r ∧ ¬(decide_bool (words.rounded r.age = words.rounded age))
 
-let title_line : bool -> u32 -> u32 -> bool -> str -> string / alloc, fail oom :=
-  | colors columns age mixed project -> (
-    let age := match mixed with
-      | true  -> ""
-      | false -> words.age age;
-    let title := match project with
-      | "" -> "no project"
-      | _  -> label.fit (minus.or_0 columns (str.len (string.view age) + 4)) project;
-    let start := paint.blank () |> paint.word colors bold 2 (string.view title);
-    paint.ended (paint.word colors faint (start.at + 2) (string.view age) start)
+let title_line : bool -> u32 -> u32 -> bool -> safe_str -> line / alloc, fail oom :=
+  | colors columns newest mixed project -> (
+    let age   := age_if (¬mixed) newest;
+    let room  := minus.or_0 columns (columns_of (view age) + 4);
+    let title := label.fit room (or_none project);
+    let start := paint.blank () |> paint.word colors bold 2 (view title);
+    let after := paint.width start + 2;
+    start
+      |> paint.word colors faint after (view age)
+      |> paint.ended
   )
 
-let with_age : bool -> ref widths -> str -> line -> line / alloc, fail oom :=
+let age_if : bool -> u32 -> safe / alloc, fail oom :=
+  | true age -> words.age age
+  | false _  -> nothing ()
+
+let with_age : bool -> ref widths -> safe_str -> line -> line / alloc, fail oom :=
   | colors w age so_far -> (
-    let column := minus.or_0 w.edge (str.len age);
+    let column := minus.or_0 w.edge (columns_of age);
     paint.word colors faint column age so_far
   )
 
 let with_line :
-  bool -> ref widths -> ref widths -> str -> bool -> string -> ref row ->
-    string / alloc, fail oom :=
+  bool -> ref widths -> ref widths -> safe_str -> bool -> line -> ref row ->
+    line / alloc, fail oom :=
   | colors w short project mixed so_far r -> (
     match is_in project r ∧ ¬r.folded with
       | false -> so_far
-      | true  -> "${so_far}${row_line colors w short mixed r}"
+      | true  -> paint.behind so_far (row_line colors w short mixed r)
   )
 
 let row_line :
-  bool -> ref widths -> ref widths -> bool -> ref row -> string / alloc, fail oom :=
+  bool -> ref widths -> ref widths -> bool -> ref row -> line / alloc, fail oom :=
   | colors w short mixed r -> (
-    let age := match mixed with
-      | true  -> words.age r.age
-      | false -> "";
+    let age   := age_if mixed r.age;
     let front := match wider_mark w 0 r ≤ w.edge with
       | true  -> cells colors w     r
       | false -> cells colors short r;
     front
-      |> with_age colors w (string.view age)
+      |> with_age colors w (view age)
       |> paint.ended
   )
 
@@ -461,10 +478,9 @@ let cells : bool -> ref widths -> ref row -> line / alloc, fail oom :=
 let with_mark : bool -> ref widths -> ref row -> line -> line / alloc, fail oom :=
   | colors w r so_far -> (
     let mark   := by r.mark;
-    let column := match (w.users, string.view r.users) with
-      | (0, _)  -> users_at w
-      | (_, "") -> users_at w
-      | _       -> so_far.at + 3;
+    let column := match 0 < w.users ∧ has r.users with
+      | true  -> paint.width so_far + 3
+      | false -> users_at w;
     paint.word colors yellow column mark so_far
   )
 
@@ -473,76 +489,69 @@ let users_at : ref widths -> u32 :=
 
 let port_cells : bool -> ref row -> line / alloc, fail oom :=
   | colors r -> (
-    let number := "${r.port}";
-    let lan    := lan_of r;
+    let digits := number r.port;
     paint.blank ()
-      |> paint.word colors blue 4 (string.view number)
-      |> paint.word colors yellow 10 lan
+      |> paint.word colors blue 4 (view digits)
+      |> paint.word colors yellow 10 (lan_of r)
   )
 
-let lan_of : ref row -> str :=
+let lan_of : ref row -> safe_str :=
   | r -> match r.network with
-    | true  -> "LAN"
-    | false -> ""
+    | true  -> own "LAN"
+    | false -> own ""
 
 let name_cell : bool -> ref widths -> ref row -> line -> line / alloc, fail oom :=
   | colors w r so_far -> (
-    let name := label.fit w.name (string.view r.name);
-    paint.word colors plain (4 + w.port) (string.view name) so_far
+    let name := label.fit w.name (view r.name);
+    paint.word colors plain (4 + w.port) (view name) so_far
   )
 
 let script_cell : bool -> ref widths -> ref row -> line -> line / alloc, fail oom :=
-  | colors w r so_far -> match (w.script, script_beside r) with
-    | (0, _) -> so_far
-    | (n, script) -> (
-      let script := label.fit n script;
-      let column := 6 + w.port + w.name;
-      paint.word colors faint column (string.view script) so_far
-    )
+  | colors w r so_far when 0 < w.script ∧ has_script r -> (
+    let script := label.fit w.script (view r.script);
+    paint.word colors faint (6 + w.port + w.name) (view script) so_far
+  )
+  | _ _ _ so_far -> so_far
 
-// The script, unless the row is already called so.
-let script_beside : ref row -> str :=
-  | r -> match text.equal (string.view r.script) (string.view r.name) with
-    | true  -> ""
-    | false -> string.view r.script
+// Whether the row is not already called like its script.
+let has_script : ref row -> bool :=
+  | r -> ¬(same (view r.script) (view r.name))
 
 let users_cell : bool -> ref widths -> ref row -> line -> line / alloc, fail oom :=
-  | colors w r so_far -> match (w.users, string.view r.users) with
-    | (0, _)     -> so_far
-    | (_, "")    -> so_far
-    | (n, users) -> (
-      let users := "← ${users}";
-      let users := label.fit n (string.view users);
-      paint.word colors purple (users_at w) (string.view users) so_far
-    )
+  | colors w r so_far when 0 < w.users ∧ has r.users -> (
+    let whole := joined (own "← ") (view r.users) (own "");
+    let users := label.fit w.users (view whole);
+    paint.word colors purple (users_at w) (view users) so_far
+  )
+  | _ _ _ so_far -> so_far
 
 // From here on: ports that share a line.
 
 let with_fold :
-  bool -> u32 -> str -> bool -> ref (list row) -> string -> ref row ->
-    string / alloc, fail oom :=
+  bool -> u32 -> safe_str -> bool -> ref (list row) -> line -> ref row ->
+    line / alloc, fail oom :=
   | colors columns project mixed rows so_far r -> (
     match is_in project r ∧ r.folded ∧ is_first in_fold rows r with
       | false -> so_far
-      | true  -> "${so_far}${fold_line colors columns mixed rows r}"
+      | true  -> paint.behind so_far (fold_line colors columns mixed rows r)
   )
 
 let in_fold : ref row -> ref row -> bool :=
   | r q ->
     q.folded
       ∧ text.equal (string.view r.file) (string.view q.file)
-      ∧ text.equal (string.view r.project) (string.view q.project)
-      ∧ text.equal (by r.mark) (by q.mark)
+      ∧ same (view r.project) (view q.project)
+      ∧ same_agent r.mark q.mark
 
 // The rows of one name within a line. That holds for the programs at the end as well,
 // which have no script and no project.
 let in_entry : ref row -> ref row -> bool :=
   | r q ->
     (q.folded ∨ q.apart ∧ ¬q.page)
-      ∧ text.equal (string.view r.name) (string.view q.name)
+      ∧ same (view r.name) (view q.name)
       ∧ text.equal (string.view r.file) (string.view q.file)
-      ∧ text.equal (string.view r.project) (string.view q.project)
-      ∧ text.equal (by r.mark) (by q.mark)
+      ∧ same (view r.project) (view q.project)
+      ∧ same_agent r.mark q.mark
 
 // Whether no row before this one belongs to the same line or name.
 let is_first : (ref row -> ref row -> bool) -> ref (list row) -> ref row -> bool :=
@@ -552,11 +561,11 @@ let is_first : (ref row -> ref row -> bool) -> ref (list row) -> ref row -> bool
     | false -> is_first alike rest r
 
 let fold_line :
-  bool -> u32 -> bool -> ref (list row) -> ref row -> string / alloc, fail oom :=
+  bool -> u32 -> bool -> ref (list row) -> ref row -> line / alloc, fail oom :=
   | colors columns mixed rows r -> (
-    let script := label.fit 30 (string.view r.script);
-    let start  := paint.blank () |> paint.word colors faint 4 (string.view script);
-    let hang   := start.at + 2;
+    let script := label.fit 30 (view r.script);
+    let start  := paint.blank () |> paint.word colors faint 4 (view script);
+    let hang   := paint.width start + 2;
     let indent := match hang + 24 ≤ columns with
       | true  -> hang
       | false -> 6;
@@ -591,32 +600,30 @@ let with_piece :
       | false -> so_far
       | true  -> (
         let name := match decide_bool (q.port = r.port) with
-          | true  -> label.fit (minus.or_0 room 20) (string.view r.name)
-          | false -> "";
-        flow.add (piece_of colors mixed (string.view name) q) so_far
+          | true  -> label.fit (minus.or_0 room 20) (view r.name)
+          | false -> nothing ();
+        flow.add (piece_of colors mixed (view name) q) so_far
       )
   )
 
-let piece_of : bool -> bool -> str -> ref row -> line / alloc, fail oom :=
+let piece_of : bool -> bool -> safe_str -> ref row -> line / alloc, fail oom :=
   | colors mixed name r -> (
-    let number := "${r.port}";
-    let age    := match mixed with
-      | true  -> words.age r.age
-      | false -> "";
+    let digits := number r.port;
+    let age    := age_if mixed r.age;
     paint.blank ()
       |> paint.next colors plain name
-      |> paint.next colors blue (string.view number)
+      |> paint.next colors blue (view digits)
       |> paint.next colors yellow (lan_of r)
-      |> paint.next colors faint (string.view age)
+      |> paint.next colors faint (view age)
   )
 
 // The programs without a project.
-let apps_of : bool -> u32 -> ref (list row) -> string / alloc, fail oom :=
+let apps_of : bool -> u32 -> ref (list row) -> line / alloc, fail oom :=
   | colors columns rows -> (
-    let start := (true, paint.line (text := "  ", at := 2));
+    let start := (true, paint.gap_to 2 (paint.blank ()));
     let (empty, line) := list.look (with_app colors columns rows) start rows;
     match empty with
-      | true  -> ""
+      | true  -> paint.blank ()
       | false -> paint.ended line
   )
 
@@ -645,7 +652,10 @@ let mark_behind : bool -> u32 -> u32 -> ref row -> line -> line / alloc, fail oo
   | _ _ _ _ so_far -> so_far
 
 let is_marked : ref row -> bool :=
-  | r -> 0 < str.len (by r.mark)
+  | r -> 0 < str.len (bare (by r.mark))
+
+let same_agent : agent -> agent -> bool :=
+  | one other -> same (by one) (by other)
 
 // The columns, and shorter ones that leave room for a mark. Only a marked row that is too
 // long takes these, so that a mark never costs another row a word.
@@ -659,8 +669,8 @@ let sizes_for : u32 -> ref (list row) -> (widths, widths) / alloc, fail oom :=
 // Where the age of a row ends if it stands right behind a mark.
 let wider_mark : ref widths -> u32 -> ref row -> u32 / alloc, fail oom :=
   | w so_far r when is_row r ∧ is_marked r -> (
-    let bare := cells false w r;
-    u32.greatest so_far (bare.at + w.age)
+    let line := cells false w r;
+    u32.greatest so_far (paint.width line + w.age)
   )
   | _ so_far _ -> so_far
 
@@ -731,25 +741,29 @@ let wider_cells :
       | false -> port;
     (
       port,
-      u32.greatest name (grapheme.columns (string.view r.name)),
-      u32.greatest script (u32.least 24 (grapheme.columns (script_beside r))),
-      u32.greatest users (wide_users (string.view r.users)),
+      u32.greatest name (columns_of (view r.name)),
+      u32.greatest script (wide_script r),
+      u32.greatest users (wide_users r.users),
       wider_age rows age r,
     )
   )
   | _ so_far _ -> so_far
 
-let wide_users : str -> u32 :=
-  | ""    -> 0
-  | users -> u32.least 48 (grapheme.columns users + 2)
+let wide_script : ref row -> u32 :=
+  | r when has_script r -> u32.least 24 (columns_of (view r.script))
+  | _                   -> 0
+
+let wide_users : ref safe -> u32 :=
+  | users when has users -> u32.least 48 (columns_of (view users) + 2)
+  | _                    -> 0
 
 // The room for an age in each row, if some project has rows of different ages.
 let wider_age : ref (list row) -> u32 -> ref row -> u32 / alloc, fail oom :=
   | rows so_far r -> (
-    match has_mixed (string.view r.project) rows with
+    match has_mixed (view r.project) rows with
       | false -> so_far
       | true  -> (
         let age := words.age r.age;
-        u32.greatest so_far (str.len (string.view age) + 2)
+        u32.greatest so_far (columns_of (view age) + 2)
       )
   )

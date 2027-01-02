@@ -1,0 +1,25 @@
+// Must be refused: a title that is remembered as the page has it, for a later run to print.
+// Do not change its types to make it build.
+let env.core.(
+  effect.(fail, log, state),
+  failure.(oom),
+  mem.(alloc),
+  text.(str),
+)
+let env.std.io.(println)
+let env.(label, memory)
+
+let remembered : str -> memory.entry / alloc, fail oom, state :=
+  | title ->
+    memory.entry (
+      port    := 3000,
+      pid     := 501,
+      started := label.exact "Fri Jan  1 21:00:00 2027",
+      outcome := label.clean "page",
+      title   := "${title}",
+    )
+
+let main : () -> () / alloc, fail oom, log, state :=
+  | () -> match remembered "\u{1b}]0;title\u{7}" with
+    | memory.entry (port := port, pid := _, started := _, outcome := _, title := _) ->
+      println "${port}"

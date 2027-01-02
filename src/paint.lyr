@@ -1,15 +1,17 @@
 // Colors and links for a terminal, or the same text without them. Nothing here has an
-// effect on anything, and every sequence for the terminal stands here.
+// effect on anything. Every sequence for the terminal stands here, and every line of the
+// output is made here: of texts that are safe to print, and of nothing else.
 let env.core.(
   bool.(bool, false, true),
   effect.(fail),
   failure.(oom),
-  mem.(alloc),
+  mem.(alloc, ref),
   num.(u32),
   text.(str, string),
+  universe.(type),
 )
 let env.std.(num.u32, text, text.grapheme)
-let env.(minus)
+let env.(label, label.(safe_str), minus)
 
 // The colors are those of the terminal, so that a light theme has its own.
 let {pub} style := (
@@ -22,9 +24,8 @@ let {pub} style := (
   | web
 )
 
-let {pub} on : bool -> style -> str -> string / alloc, fail oom :=
-  | _ _ ""        -> ""
-  | false _ words -> "${words}"
+let styled : bool -> style -> str -> string / alloc, fail oom :=
+  | false _ words    -> "${words}"
   | true style words -> match code style with
     | ""     -> "${words}"
     | number -> "\u{1b}[${number}m${words}\u{1b}[0m"
@@ -38,38 +39,41 @@ let code : style -> str :=
   | purple -> "35"
   | web    -> "4;34"
 
-// A link to the page of a port. Its address has nothing in it but the number.
-let {pub} link : bool -> u32 -> string -> string / alloc, fail oom :=
-  | false _ words   -> words
-  | true port words ->
-    "\u{1b}]8;;http://localhost:${port}/\u{1b}\\${words}\u{1b}]8;;\u{1b}\\"
-
 // One line or more, with the column at which the next letter comes.
-let {pub} line := (
+let {pub} line : type := (
   text : string,
   at   : u32,
 )
 
-let {pub} blank :=
+let {pub} blank : () -> line :=
   | () -> line (text := "", at := 0)
 
-// Put a word at a column, or right behind the last one if that is further on. bare is
-// what one sees of the word. An empty word leaves the line as it is, so that no line
-// ends in blanks.
-let {pub} put : u32 -> str -> string -> line -> line / alloc, fail oom :=
-  | _ "" _ so_far -> so_far
+let {pub} width : ref line -> u32 :=
+  | l -> l.at
+
+// The text for the output.
+let {pub} text_of : line -> string :=
+  | l -> l.text
+
+let {pub} is_blank : ref line -> bool :=
+  | l -> text.equal (string.view l.text) ""
+
+// Put a word at a column, or right behind the last one if that is further on. An empty
+// word leaves the line as it is, so that no line ends in blanks.
+let {pub} word : bool -> style -> u32 -> safe_str -> line -> line / alloc, fail oom :=
+  | colors style column bare so_far -> match label.bare bare with
+    | ""    -> so_far
+    | words -> put column words (styled colors style words) so_far
+
+// bare is what one sees of the word.
+let put : u32 -> str -> string -> line -> line / alloc, fail oom :=
   | column bare word so_far -> (
-    let from := u32.greatest column so_far.at;
-    let gap  := text.repeat (minus.or_0 from so_far.at) " ";
-    line (text := "${so_far.text}${gap}${word}", at := from + grapheme.columns bare)
+    let l := gap_to column so_far;
+    line (text := "${l.text}${word}", at := l.at + grapheme.columns bare)
   )
 
-// The same for a word of one style.
-let {pub} word : bool -> style -> u32 -> str -> line -> line / alloc, fail oom :=
-  | colors style column bare so_far -> put column bare (on colors style bare) so_far
-
 // The same with one blank before it, unless it is the first one.
-let {pub} next : bool -> style -> str -> line -> line / alloc, fail oom :=
+let {pub} next : bool -> style -> safe_str -> line -> line / alloc, fail oom :=
   | colors style bare so_far -> (
     let column := match so_far.at with
       | 0 -> 0
@@ -77,5 +81,54 @@ let {pub} next : bool -> style -> str -> line -> line / alloc, fail oom :=
     word colors style column bare so_far
   )
 
-let {pub} ended : line -> string / alloc, fail oom :=
-  | l -> "${l.text}\n"
+// The address of a port, and a link to its page. Nothing of it comes from the page.
+let {pub} address : bool -> u32 -> u32 -> line -> line / alloc, fail oom :=
+  | colors column port so_far -> (
+    let bare  := "http://localhost:${port}";
+    let word  := styled colors web (string.view bare);
+    let whole := match colors with
+      | false -> word
+      | true  -> "\u{1b}]8;;http://localhost:${port}/\u{1b}\\${word}\u{1b}]8;;\u{1b}\\";
+    put column (string.view bare) whole so_far
+  )
+
+let {pub} gap_to : u32 -> line -> line / alloc, fail oom :=
+  | column so_far -> (
+    let gap := text.repeat (minus.or_0 column so_far.at) " ";
+    line (text := "${so_far.text}${gap}", at := u32.greatest column so_far.at)
+  )
+
+// A new line, which starts at a column.
+let {pub} below : u32 -> line -> line / alloc, fail oom :=
+  | column so_far -> (
+    let gap := text.repeat column " ";
+    line (text := "${so_far.text}\n${gap}", at := column)
+  )
+
+let {pub} ended : line -> line / alloc, fail oom :=
+  | so_far -> below 0 so_far
+
+// Lines behind others.
+let {pub} behind : line -> line -> line / alloc, fail oom :=
+  | so_far l -> line (text := "${so_far.text}${l.text}", at := so_far.at + l.at)
+
+let {pub} comma : line -> line / alloc, fail oom :=
+  | l -> line (text := "${l.text},", at := l.at + 1)
+
+// A line with the name of a fact and the fact, or none without one.
+let {pub} fact : safe_str -> safe_str -> line -> line / alloc, fail oom :=
+  | name value so_far -> match label.bare value with
+    | ""    -> so_far
+    | words -> (
+      let front := label.bare name;
+      let gap   := text.repeat (minus.or_0 13 (str.len front)) " ";
+      line (text := "${so_far.text}  ${front}${gap}${words}\n", at := 0)
+    )
+
+// A line under a title that is so wide.
+let {pub} rule : bool -> u32 -> line -> line / alloc, fail oom :=
+  | colors columns so_far -> (
+    let bare := text.repeat columns "─";
+    let word := styled colors faint (string.view bare);
+    line (text := "${so_far.text}${word}", at := columns)
+  )

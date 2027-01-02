@@ -10,22 +10,30 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(fs.path, list, list.(cons, list, nil), text)
-let env.(argv, argv.(existing), label, lsof, octets, octets.(among))
+let env.(
+  argv,
+  argv.(existing),
+  label,
+  label.(own, safe, safe_str, view),
+  lsof, octets,
+  octets.(among),
+)
 
 // agent says that this is Claude Code or Codex itself.
 // what is the script with its --name, or the program. name is short: the script without
 // its ending, or the folder that tells it from others of its kind. script and file are the
 // name and the path of the script, and called is the value of --name, each "" without one.
+// file and folder are real paths, which are never shown.
 let {pub} process := (
   pid     : u32,
   parent  : u32,
   age     : u32,
-  started : string,
-  what    : string,
-  name    : string,
-  script  : string,
+  started : safe,
+  what    : safe,
+  name    : safe,
+  script  : safe,
   file    : string,
-  called  : string,
+  called  : safe,
   runtime : bool,
   app     : bool,
   folder  : string,
@@ -64,28 +72,27 @@ let made :
   )
   | (cons (_, rest)) r -> made rest r
 
-// The record of a process. name is the one that lsof knows, or "". own is what to call the
-// program, and whether that is the name of an app, and ran the script that it runs.
+// The record of a process. name is the one that lsof knows, or "". program is what to
+// call it, and whether that is the name of an app, and ran the script that it runs.
 let run_by :
   ref argv.row -> str -> (string, bool) -> argv.ran -> str ->
     process / alloc, fail oom, state :=
-  | r name (own, app) ran folder -> (
+  | r name (program, app) ran folder -> (
     let first  := argv.first_name r.line;
-    let own    := label.clean (string.view own);
+    let title  := label.clean (string.view program);
     let script := label.clean (path.name (string.view ran.file));
     let called := label.clean (string.view ran.called);
-    let short  := short (string.view own) (string.view ran.file);
-    let agent  :=
-      agent_called (string.view short)
-        |> or_agent (agent_called (string.view first))
-        |> or_agent (agent_called name);
+    let brief  := short (view title) (string.view ran.file);
+    let agent  := agent_of (label.bare (view brief)) (string.view first) name;
+    let what   := whole (view title) (view script) (view called);
+    let start  := label.exact (string.view r.started);
     process (
       pid     := r.pid,
       parent  := r.parent,
       age     := r.age,
-      started := "${r.started}",
-      what    := whole (string.view own) (string.view script) (string.view called),
-      name    := short,
+      started := start,
+      what    := what,
+      name    := brief,
       script  := script,
       file    := ran.file,
       called  := called,
@@ -97,7 +104,14 @@ let run_by :
   )
 
 // An agent is known by any of its names, since the file of the program can be called after
-// its version. The app Claude is another program, and its name starts with a capital.
+// its version.
+let agent_of : str -> str -> str -> agent :=
+  | one second third ->
+    agent_called one
+      |> or_agent (agent_called second)
+      |> or_agent (agent_called third)
+
+// The app Claude is another program, and its name starts with a capital.
 let agent_called : str -> agent :=
   | "claude"      -> claude
   | "claude-code" -> claude
@@ -109,11 +123,11 @@ let or_agent : agent -> agent -> agent :=
   | found _      -> found
 
 // The mark of a server that an agent has started, or "".
-let {pub} by : agent -> str :=
-  | no_server -> ""
-  | nobody    -> ""
-  | claude    -> "by Claude"
-  | codex     -> "by Codex"
+let {pub} by : agent -> safe_str :=
+  | no_server -> own ""
+  | nobody    -> own ""
+  | claude    -> own "by Claude"
+  | codex     -> own "by Codex"
 
 // The system cuts a name behind 16 bytes. Then that of the app says more.
 let named : str -> string -> (string, bool) / alloc, fail oom :=
@@ -139,16 +153,17 @@ let alike : str -> str -> bool :=
   | word small when str.len word = str.len small -> octets.here small 0 (str.bytes word)
   | _ _ -> false
 
-let whole : str -> str -> str -> string / alloc, fail oom :=
-  | own "" _        -> "${own}"
-  | _ script ""     -> "${script}"
-  | _ script called -> "${script} ${called}"
+let whole : safe_str -> safe_str -> safe_str -> safe / alloc, fail oom :=
+  | title script called -> match (label.bare script, label.bare called) with
+    | ("", _) -> label.copied title
+    | (_, "") -> label.copied script
+    | _       -> label.joined script (own " ") called
 
 // The name of a script without its ending. If many scripts have that name, the folder
 // says more.
-let short : str -> str -> string / alloc, fail oom, state :=
-  | own "" -> "${own}"
-  | _ file -> (
+let short : safe_str -> str -> safe / alloc, fail oom, state :=
+  | title "" -> label.copied title
+  | _ file   -> (
     let name := without_ending (path.name file);
     match is_common name with
       | false -> label.clean name

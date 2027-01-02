@@ -10,18 +10,35 @@ let env.core.(
   option.(none, option, some),
   result.(err, ok),
   text.(str, string),
+  universe.(type),
 )
 let env.std.(fs, list, list.(cons, list, nil), num.u32, option, text)
-let env.(ask, command.(process), draft, label, octets, ports, ports.(port))
+let env.(
+  ask,
+  command.(process),
+  draft, label,
+  label.(own, safe, safe_str, view),
+  octets, ports,
+  ports.(port),
+)
 
 // One line of the file. outcome is page, or the words for what came instead of one.
 let {pub} entry := (
   port    : u32,
   pid     : u32,
-  started : string,
-  outcome : string,
-  title   : string,
+  started : safe,
+  outcome : safe,
+  title   : safe,
 )
+
+// The next text of the file. Only what is safe to print gets into it, see written.
+let {pub} answers : type := (text : string,)
+
+let {pub} nothing : () -> answers :=
+  | () -> answers (text := "",)
+
+let {pub} text_of : ref answers -> str :=
+  | a -> string.view a.text
 
 // The folder of the file, or "" without a home. Then nothing is read or written.
 let {pub} folder_in : str -> string / alloc, fail oom :=
@@ -43,7 +60,7 @@ let {pub} text_in : str -> string / alloc, fail oom, fs.read :=
 // A line that is not whole counts as none, and columns behind the title are not read, since
 // another version of this program can have written them. The last line is whole only with
 // its line break, since half an outcome or half a title would look like another one. The
-// start stays as ps prints it, with two blanks before a day below 10, and is never shown.
+// start stays as ps prints it, with two blanks before a day below 10.
 let {pub} read : str -> list entry / alloc, fail oom, state :=
   | source -> match octets.cut_last "\n" source with
     | none            -> nil
@@ -62,7 +79,7 @@ let with_line : list entry -> str -> list entry / alloc, fail oom, state :=
         let new := entry (
           port    := port,
           pid     := pid,
-          started := "${started}",
+          started := label.exact started,
           outcome := label.clean outcome,
           title   := label.clean title,
         );
@@ -85,44 +102,51 @@ let {pub} answer_of :
 
 let same : ref port -> ref entry -> bool :=
   | p e when (p.number = e.port) ∧ (p.pid = e.pid) ->
-    text.equal (string.view p.started) (string.view e.started)
+    label.same (view p.started) (view e.started)
   | _ _ -> false
 
 let recalled : ref entry -> ask.answer / alloc, fail oom :=
-  | e -> match string.view e.outcome with
-    | "page" ->
-      ask.answer (
-        page   := true,
-        title  := "${e.title}",
-        said   := "",
-        server := "",
-        scheme := "http",
-      )
-    | said   -> ask.without "${said}" ""
+  | e -> match label.bare (view e.outcome) with
+    | "page" -> ask.paged (label.copy_of e.title)
+    | _      -> ask.without (view e.outcome) (own "")
 
 // The next text of the file: the answers of these ports, and those before them whose
 // process still runs.
 let {pub} renewed :
   ref (list entry) -> ref (list process) -> ref (list (port, ask.answer)) ->
-    string / alloc, fail oom :=
+    answers / alloc, fail oom :=
   | old processes seen -> (
     let fresh := list.look with_answer "" seen;
-    list.look (with_old processes seen) fresh old
+    answers (text := list.look (with_old processes seen) fresh old,)
   )
 
 let with_answer : string -> ref (port, ask.answer) -> string / alloc, fail oom :=
   | so_far (p, a) -> match (keeps p a, a.page) with
     | (false, _)    -> so_far
     | (true, true)  -> (
-      let title := label.fit 200 (string.view a.title);
-      "${so_far}${p.number}\t${p.pid}\t${p.started}\tpage\t${title}\n"
+      let title := label.fit 200 (view a.title);
+      so_far |> written p.number p.pid (view p.started) (own "page") (view title)
     )
-    | (true, false) -> "${so_far}${p.number}\t${p.pid}\t${p.started}\t${a.said}\t\n"
+    | (true, false) ->
+      so_far |> written p.number p.pid (view p.started) (view a.said) (own "")
+
+// One more line. Nothing that is safe to print has a tab or a line break in it.
+let written :
+  u32 -> u32 -> safe_str -> safe_str -> safe_str -> string ->
+    string / alloc, fail oom :=
+  | port pid started outcome title so_far -> (
+    let (start, said, name) := (
+      label.bare started,
+      label.bare outcome,
+      label.bare title,
+    );
+    "${so_far}${port}\t${pid}\t${start}\t${said}\t${name}\n"
+  )
 
 // A server that has just started may not be ready, so only a page counts then.
 let keeps : ref port -> ref ask.answer -> bool :=
   | p _ when p.way = 0 -> false
-  | p a -> match string.view p.started with
+  | p a -> match label.bare (view p.started) with
     | "" -> false
     | _  -> a.page ∨ 29 < p.age
 
@@ -132,7 +156,8 @@ let with_old :
   | processes seen so_far e -> (
     match runs processes e ∧ ¬(list.any (is_of e) seen) with
       | false -> so_far
-      | true -> "${so_far}${e.port}\t${e.pid}\t${e.started}\t${e.outcome}\t${e.title}\n"
+      | true  ->
+        so_far |> written e.port e.pid (view e.started) (view e.outcome) (view e.title)
   )
 
 let is_of : ref entry -> ref (port, ask.answer) -> bool :=
@@ -141,17 +166,17 @@ let is_of : ref entry -> ref (port, ask.answer) -> bool :=
 let runs : ref (list process) -> ref entry -> bool :=
   | processes e -> match ports.find e.pid processes with
     | none   -> false
-    | some p -> text.equal (string.view p.started) (string.view e.started)
+    | some p -> label.same (view p.started) (view e.started)
 
 // Put this text in the place of the file. If a step fails, the old file stays and nobody
 // hears of it.
-let {pub} save : str -> ref string -> () / alloc, clock, fail oom, fs.read, fs.write :=
+let {pub} save : str -> ref answers -> () / alloc, clock, fail oom, fs.read, fs.write :=
   | "" _ -> ()
-  | folder text -> match has_folder "${folder}" with
+  | folder next -> match has_folder "${folder}" with
     | false -> ()
     | true  -> match draft.begin folder "answers" with
       | none -> ()
-      | some empty -> match draft.fill text empty with
+      | some empty -> match draft.fill next.text empty with
         | none      -> ()
         | some full -> draft.publish full
 

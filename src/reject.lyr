@@ -6,19 +6,23 @@ let env.core.(
   mem.(alloc),
   option.(none, some),
   task.(async),
-  text.(bytes, string),
+  text.(bytes),
 )
 let env.std.io.(println)
 let env.(ask, label, title)
 
-let title_of : bytes -> string / alloc, async, diverge, fail oom, state :=
+let title_of : bytes -> label.safe / alloc, async, diverge, fail oom, state :=
   | page -> match title.find_title 0 page with
     | some name -> label.of_html name
     | none      -> called ()
 
 let called :=
   | () -> match ask.page ask.four 80 with
-    | ask.answer (page := _, title := title, said := _, server := _, scheme := _) -> title
+    | ask.answer (page := _, title := title, said := _, server := _, scheme := _) ->
+      title
 
 let main :=
-  | () -> println (title_of (bytes "<p>hello</p>"))
+  | () -> (
+    let title := title_of (bytes "<p>hello</p>");
+    println "${label.bare (label.view title)}"
+  )
