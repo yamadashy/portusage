@@ -77,12 +77,22 @@ let all_checks :
     orphan top base;
     pause 2100;
     until_ready top base 0;
+    let lists   := future (all_lists top base);
+    let watches := future (watched   top "${front_of (string.view base)}4");
+    let _       := (join (lists, watches)).await;
+    let _       := fs.write_text "${top}/all_done" "";
+    ()
+  )
+
+let all_lists :
+  ref string -> ref string ->
+    ()
+      / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, process, state :=
+  | top base -> (
     overview top base;
     terminals top base;
     details top base;
-    homes_and_files top base;
-    let _ := fs.write_text "${top}/all_done" "";
-    ()
+    homes_and_files top base
   )
 
 // From here on: the folder of the test.
@@ -127,6 +137,8 @@ let folders : str := """
   twin/.git
   agents/.git
   fleet/.git
+  watched/.git
+  watched home
   """
 
 // Each file with its text. Scripts are empty, since nobody reads them.
@@ -138,6 +150,7 @@ let files : str := """
   shop/web.js:
   shop/deep/er/web.js:
   cart/web.js:
+  watched/web.js:
   loose/web.js:
   庭 plan/web.js:
   plain/web.js:
@@ -978,7 +991,16 @@ let wrong_ports :
     ) "status 1: portusage: nothing listens on port 1\n";
     check top "ends with 2 for a number that is no port" (
       about top base "65536"
-    ) "status 2: usage: portusage [PORT | --help]\n"
+    ) "status 2: usage: portusage [PORT | watch | --help]\n";
+    check top "ends with 2 for a word behind watch" (
+      told (
+        alone (
+          portusage top base "${top}/home" ""
+            |> with_argument "watch"
+            |> with_argument "3000"
+        )
+      )
+    ) "status 2: usage: portusage [PORT | watch | --help]\n"
   )
 
 let about :
@@ -1212,3 +1234,86 @@ let crowd_in : ref string -> str -> u32 -> u32 -> u32 / alloc, diverge, fail oom
       | true  -> crowd_in front output (number + 1) (found + 1)
       | false -> crowd_in front output (number + 1) found
   )
+
+// From here on: portusage watch, beside the other checks. It may call no port of theirs,
+// and they none of these, which start with 414. No check depends on when a line comes.
+
+let watched :
+  ref string -> string ->
+    () / alloc, async, diverge, fail oom, fs.read, fs.write, io, process :=
+  | top base -> (
+    watch_changes top (ref base);
+    let said    := read_all "${top}/told/watch";
+    let changes := text.lines (with_change (ref base)) "" (string.view said);
+    check top "watches what comes and goes" changes """
+      + 41401  watched
+      - 41401  watched
+      + 41402  watched  was 41401
+
+      """
+  )
+
+let watch_changes :
+  ref string -> ref string -> () / alloc, async, diverge, fail oom, fs.read, process :=
+  | top base -> (
+    let start :=
+      alone (portusage top base "${top}/watched home" "")
+        |> with_argument "watch"
+        |> with_output_to "${top}/told/watch";
+    let watch := future (unseen start);
+    let steps := future (come_and_gone top base);
+    (race (watch, steps)).await
+  )
+
+let unseen : command -> () / alloc, async, fail oom, process :=
+  | start -> (
+    let _ := process.output start;
+    ()
+  )
+
+// A server starts when the first look is over, which the file of its answers tells, and
+// ends as soon as it has a line. So does another one with the same script.
+let come_and_gone :
+  ref string -> ref string -> () / alloc, async, diverge, fail oom, fs.read, process :=
+  | top base -> (
+    until_there "${top}/watched home/Library/Caches/portusage/answers";
+    until_told top "+ ${base}01" (garden top base "01");
+    until_told top "- ${base}01" (program "/bin/sleep" |> with_argument "100");
+    until_told top "+ ${base}02" (garden top base "02")
+  )
+
+let garden : ref string -> ref string -> str -> command / alloc, diverge, fail oom :=
+  | top base number -> (
+    let words := "web.js says normal port BASE${number} top TOP";
+    program "${top}/bin/node"
+      |> servers.with_words top base (string.view words)
+      |> in_directory "${top}/watched"
+  )
+
+// Run a program until the watch has said this.
+let until_told :
+  ref string -> string -> command ->
+    () / alloc, async, diverge, fail oom, fs.read, process :=
+  | top words start -> (
+    let runs := future (run_quietly (start |> with_input_from "/dev/null"));
+    let told := future (until_in "${top}/told/watch" words);
+    (race (runs, told)).await
+  )
+
+let until_in : string -> string -> () / alloc, async, diverge, fail oom, fs.read :=
+  | path words ->
+    match text.has (string.view words) (string.view (read_all "${path}")) with
+      | true  -> ()
+      | false -> (
+        pause 50;
+        until_in path words
+      )
+
+// A line with a port of this test, without its time and as if the ports began with 414.
+let with_change : ref string -> string -> str -> string / alloc, diverge, fail oom :=
+  | base so_far line -> match text.cut "  " line with
+    | some (_, change) when text.has (string.view base) change -> (
+      let change := text.replace (string.view base) "414" change;
+      "${so_far}${narrow change}\n"
+    )
+    | _                                                        -> so_far

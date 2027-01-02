@@ -2,10 +2,11 @@
 // all that is known about one of them.
 let env.core.(
   arith.(div),
-  bool.(false, true),
+  bool.(bool, false, true),
   effect.(diverge, fail, state),
   failure.(oom),
   mem.(alloc, ref),
+  num.(u32),
   option.(none, option, some),
   result.(err, ok),
   task.(async, future, join),
@@ -28,12 +29,13 @@ let env.(
   ports,
   ports.(port),
   reach.(heard),
-  run,
+  rounds, run,
 )
 
 let help : str := """
   portusage        what runs on each listening TCP port of this Mac, by project
   portusage 3000   all that is known about one port, which is asked again
+  portusage watch  each server that starts or ends from now on, until Ctrl-C
 
   The first section has the pages that open in a browser, the second one the other ports
   of your projects, and the last one those of all other programs. Behind the arrow stands
@@ -42,6 +44,10 @@ let help : str := """
   A port with LAN accepts connections from other devices. One with by Claude or by Codex
   was started by that agent. In a terminal, the page of one port has a code that opens it
   on a phone in the same network, or anywhere by Tailscale.
+
+  portusage watch leaves out Mac apps without a page, and a server that is back at its
+  port within some five seconds. was 3001 stands behind a server whose script has left
+  that port.
 
   A server gets one request for its page after its start. The answer is remembered in
   ~/Library/Caches/portusage/.
@@ -53,6 +59,7 @@ let help : str := """
 let ending := (
   | shown  (line, string, memory.answers)
   | failed safe
+  | watching
   | helped
   | misused
 )
@@ -63,11 +70,12 @@ let main :
   () ->
     exit / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, net, process, state :=
   | () -> match answered (argument 0) (argument 1) with
-    | misused -> usage ()
-    | helped  -> printed (ref "${help}")
-    | failed cause -> (
-      warn "portusage: ${label.bare (view cause)}";
-      failure 1
+    | misused      -> usage ()
+    | helped       -> printed (ref "${help}")
+    | failed cause -> broken cause
+    | watching -> (
+      hint "Waits for changes. Ctrl-C ends it.";
+      broken (rounds.watched is_told memory.save (run.colors ()))
     )
     | shown (lines, folder, next) -> (
       let how := printed (paint.text_of (ref lines));
@@ -80,6 +88,7 @@ let answered :
     ending / alloc, async, diverge, fail oom, fs.read, io, net, process, state :=
   | none _               -> looked none
   | (some "--help") none -> helped
+  | (some "watch")  none -> watching
   | (some word)     none -> match port_in (string.view word) with
     | none   -> misused
     | wanted -> looked wanted
@@ -87,14 +96,38 @@ let answered :
 
 let usage : () -> exit / alloc, fail oom, io :=
   | () -> (
-    warn "usage: portusage [PORT | --help]";
+    warn "usage: portusage [PORT | watch | --help]";
     failure 2
   )
 
+// Nobody hears of a reason without words, such as an output that is closed.
+let broken : safe -> exit / alloc, fail oom, io :=
+  | cause -> match label.bare (view cause) with
+    | ""    -> failure 1
+    | words -> (
+      warn "portusage: ${words}";
+      failure 1
+    )
+
+// A line for the one who sits there. A pipe and a file do not need it.
+let hint : str -> () / alloc, fail oom, io :=
+  | words -> match run.has_reader () with
+    | true  -> warn "${words}"
+    | false -> ()
+
 let printed : ref string -> exit / io :=
+  | text -> match is_out text with
+    | true  -> success
+    | false -> failure 1
+
+// Whether the text is out.
+let is_out : ref string -> bool / io :=
   | text -> match print text with
-    | ok _  -> success
-    | err _ -> failure 1
+    | ok _  -> true
+    | err _ -> false
+
+let is_told : ref line -> bool / io :=
+  | l -> is_out (paint.text_of l)
 
 // What one look at this Mac has found: the ports to show, the others if only one is
 // shown, the programs, and the file of answers as it was before.

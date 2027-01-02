@@ -49,10 +49,22 @@ Copy `.work/portusage` to a folder in your `PATH`.
 ```sh
 portusage          # all ports, by project
 portusage 3000     # all that is known about one port
+portusage watch    # each server that starts or ends from now on
 portusage --help
 ```
 
 In a terminal, the page of one port has a QR code that opens it on a phone in the same network, if other devices can reach the server. If Tailscale is connected, the page also has the address there, even for a server that only `tailscale serve` publishes, and the code is for that one.
+
+`portusage watch` runs until Ctrl-C and prints one line for each change:
+
+```
+14:02  + 3001  shop/fix-cart  by Codex
+14:08  - 3001  shop/fix-cart
+14:09  + 3001  docs           by Claude
+14:09  + 3002  shop/fix-cart  was 3001
+```
+
+It looks every two seconds. A server that is back at its port within some five seconds gets no line, and neither do the ports of Mac apps without a page. `was 3001` means that the same script had that port before.
 
 Set `NO_COLOR` to turn off colors, and with them the code.
 
@@ -71,6 +83,7 @@ In Lyren, the type of a function names all that it may do, such as calling a por
 - no page can keep the code that reads it busy forever, since each of its loops is proved to end,
 - a redirect cannot lead to another computer or another port, and no more than three are followed,
 - every title, name and path has lost what a terminal would obey before it is shown or remembered,
+- `portusage watch` can print nothing but lines made of such words,
 - the remembered answers are only replaced by a complete file, and only by the run that wrote it,
 - no port is 0 or above 65535, whatever `lsof` or the remembered file says.
 
