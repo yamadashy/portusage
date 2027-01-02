@@ -10,7 +10,7 @@ let env.core.(
   option.(none, option, some),
   text.(str, string),
 )
-let env.std.(cmp.(by, then, words), list, list.(cons, list, nil), text)
+let env.std.(list, list.(cons, list, nil), text)
 let env.(
   command.(agent, no_server, nobody, process),
   git, label,
@@ -56,19 +56,31 @@ let {pub} known :
     list port / alloc, fail oom, fs.read, state :=
   | sockets links processes ->
     sockets
-      |> list.sort by_port
+      |> list.fold sorted nil
       |> list.fold gathered nil
       |> list.reverse
       |> list.map (described links processes)
 
-let by_port :=
-  words
-    |> by (| (s : ref socket) -> s.port)
-    |> then (words |> by (| (s : ref socket) -> s.pid))
+// Each socket goes behind all that come before it or are its equals, by port and process.
+// A sort of the library takes as much code as a whole view of this program.
+let sorted : list socket -> socket -> list socket / alloc, fail oom :=
+  | so_far s -> placed s nil so_far
+
+// passed has those before the place, the nearest first. So no call waits for another one,
+// however many there are.
+let placed : socket -> list socket -> list socket -> list socket / alloc, fail oom :=
+  | s passed (cons (next, rest)) when next.port < s.port ->
+    placed s (cons (next, passed)) rest
+  | s passed (cons (next, rest)) when next.port = s.port ∧ next.pid ≤ s.pid ->
+    placed s (cons (next, passed)) rest
+  | s passed rest -> list.fold in_front (cons (s, rest)) passed
+
+let in_front : list socket -> socket -> list socket / alloc, fail oom :=
+  | rest s -> cons (s, rest)
 
 let gathered : list bundle -> socket -> list bundle / alloc, fail oom :=
   | (cons (b, rest)) s when b.number = s.port -> (
-    let pids := match list.any (is s.pid) (ref b.pids) with
+    let pids := match has s.pid (ref b.pids) with
       | true  -> b.pids
       | false -> cons (s.pid, b.pids);
     cons (bundle (number := b.number, places := cons (s, b.places), pids := pids), rest)
@@ -81,9 +93,10 @@ let gathered : list bundle -> socket -> list bundle / alloc, fail oom :=
     )
   )
 
-let is : u32 -> ref u32 -> bool :=
-  | wanted n when wanted = n -> true
-  | _ _ -> false
+let has : u32 -> ref (list u32) -> bool :=
+  | _ nil -> false
+  | wanted (cons (n, _)) when u32 n = wanted -> true
+  | wanted (cons (_, rest)) -> has wanted rest
 
 // Who is connected to a port, and where it can be reached.
 let traffic := (
@@ -273,11 +286,11 @@ let used :
 
 // Whether a process listens itself or was started by one that does.
 let serves : ref (list process) -> ref (list u32) -> u32 -> bool :=
-  | processes pids pid -> match list.any (is pid) pids with
+  | processes pids pid -> match has pid pids with
     | true  -> true
     | false -> match find pid processes with
       | none   -> false
-      | some p -> list.any (is p.parent) pids
+      | some p -> has p.parent pids
 
 // The same programs as the numbers of their processes, each once. One of another user or
 // of another device has none here.
@@ -295,7 +308,7 @@ let calling :
       | false -> so_far
       | true  -> match caller_of (string.view l.near) (string.view l.far) links with
         | none     -> so_far
-        | some pid -> match list.any (is pid) (ref so_far) with
+        | some pid -> match has pid (ref so_far) with
           | true  -> so_far
           | false -> cons (pid, so_far)
   )
@@ -366,18 +379,13 @@ let place_after : safe -> ref socket -> safe / alloc, fail oom, state :=
 // The address of this computer at which the port can be asked, that of IPv4 first, or none
 // if it listens only at one of another kind.
 let way_to : ref (list socket) -> option loopback :=
-  | places when list.any reached_by_four places -> some four
-  | places when list.any reached_by_six  places -> some six
-  | _                                           -> none
+  | places -> reached none places
 
-let reached_by_four : ref socket -> bool :=
-  | s -> match (s.family, string.view s.host) with
-    | (v4, "*")         -> true
-    | (v4, "127.0.0.1") -> true
-    | _                 -> false
-
-let reached_by_six : ref socket -> bool :=
-  | s -> match (s.family, string.view s.host) with
-    | (v6, "*")     -> true
-    | (v6, "[::1]") -> true
-    | _             -> false
+let reached : option loopback -> ref (list socket) -> option loopback :=
+  | so_far nil -> so_far
+  | so_far (cons (s, rest)) -> match (s.family, string.view s.host) with
+    | (v4, "*")         -> some four
+    | (v4, "127.0.0.1") -> some four
+    | (v6, "*")         -> reached (some six) rest
+    | (v6, "[::1]")     -> reached (some six) rest
+    | _                 -> reached so_far rest
