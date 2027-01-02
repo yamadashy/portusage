@@ -1,0 +1,177 @@
+// Tests which ports portusage wait is for, when it has found its server, and when it gives
+// up. No port here comes from this Mac, and no time passes: a text has the ports and what
+// they answer.
+let env.core.(
+  bool.(bool, false, true),
+  effect.(diverge, fail, state),
+  failure.(oom),
+  mem.(alloc, box, ref),
+  num.(u32, u64),
+  option.(none, some),
+  result.(err, ok),
+  text.(str, string),
+)
+let env.std.(list, list.(cons, list, nil), num.u32, testing.(expect, it, suite), text)
+let env.(
+  ask, command,
+  label.(bare, clean, copied, exact, nothing, own, view),
+  lsof.(port_in, tcp_port),
+  paint, ports,
+  ports.(port),
+  wait,
+  wait.(awaited, goal),
+  wire,
+)
+
+let main :=
+  | () -> with suite
+    chosen ()
+    projects ()
+    named ()
+    ends ()
+
+let chosen :=
+  | () -> (
+    with it "is for the ports of its project, and for no others"
+      expect (asks (project "shop/fix-cart") "3001 shop/fix-cart 40") "yes"
+      expect (asks (project "shop/fix-cart") "3000 shop 40") "no"
+      expect (asks (project "shop") "3001 shop/fix-cart 40") "no"
+      expect (asks (project "shop") "3004 - 40") "no";
+    with it "is for one port if it has a number"
+      expect (asks (numbered 3002) "3002 - 40")    "yes"
+      expect (asks (numbered 3002) "3001 shop 40") "no"
+  )
+
+let projects :=
+  | () -> (
+    with it "takes the page that has started last"
+      expect (
+        here "3001 shop 40 page\n3003 shop 30 page\n3009 shop 35 page\n"
+      ) "http://localhost:3003\n"
+      expect (here "3009 shop 1 page\n3001 shop 2 page\n") "http://localhost:3009\n";
+    with it "waits for a page, whatever else the project answers"
+      expect (here "3002 shop 20 json\n5433 shop 3 silent\n") ""
+      expect (here "5432 shop 3 none\n3443 shop 60 https\n")  ""
+      expect (here "3002 shop 2 json\n3001 shop 40 page\n")   "http://localhost:3001\n"
+      expect (here "") ""
+  )
+
+let named :=
+  | () -> (
+    with it "takes any answer over HTTP at a port with a number"
+      expect (at 3000 "3000 docs 90 page\n")  "http://localhost:3000\n"
+      expect (at 3002 "3002 shop 20 json\n")  "http://localhost:3002\n"
+      expect (at 3443 "3443 shop 60 https\n") "https://localhost:3443\n"
+      expect (at 5432 "5432 shop 3 none\n")   ""
+      expect (at 5433 "5433 shop 3 silent\n") "";
+    with it "has a link in a terminal"
+      expect (line_for true (numbered 3000) "3000 docs 90 page\n") """
+        ^]8;;http://localhost:3000/^\\^[4;34mhttp://localhost:3000^[0m^]8;;^\\
+
+        """
+  )
+
+let ends :=
+  | () -> (
+    with it "gives up after a minute, and says what it has waited for"
+      expect (after 59999999999) "goes on"
+      expect (after 60000000001) "waited 60 seconds for port 3000"
+  )
+
+let project : str -> goal / alloc, fail oom, state :=
+  | name -> awaited (0, clean name)
+
+let numbered : u32 -> goal / alloc, fail oom :=
+  | port -> awaited (port, copied (own "port 3000"))
+
+let asks : goal -> str -> string / alloc, diverge, fail oom, state :=
+  | g line -> match read_all line with
+    | cons ((p, _), _) when wait.is_wanted (ref g) (ref p) -> "yes"
+    | _                                                    -> "no"
+
+let here : str -> string / alloc, diverge, fail oom, state :=
+  | answers -> line_for false (project "shop") answers
+
+let at : u32 -> str -> string / alloc, diverge, fail oom, state :=
+  | number answers -> line_for false (numbered number) answers
+
+let line_for : bool -> goal -> str -> string / alloc, diverge, fail oom, state :=
+  | colors g answers -> (
+    let seen := read_all answers;
+    let line := wait.ready colors (ref g) (ref seen);
+    text.replace "\u{1b}" "^" (string.view (paint.text_of (ref line)))
+  )
+
+// A wait that has started at a moment of the clock, so many nanoseconds later.
+let after : u64 -> string / alloc, fail oom :=
+  | time -> (
+    let w := wait.quest_for (numbered 3000) 5000;
+    match wait.is_late (ref w) (5000 + time) with
+      | false -> "goes on"
+      | true  -> (
+        let words := wait.too_late (ref w);
+        "${bare (view words)}"
+      )
+  )
+
+let read_all : str -> list (port, ask.answer) / alloc, diverge, fail oom, state :=
+  | lines -> list.reverse (text.lines with_port nil lines)
+
+let with_port :
+  list (port, ask.answer) -> str ->
+    list (port, ask.answer) / alloc, diverge, fail oom, state :=
+  | so_far line -> (
+    let (number, line) := word line;
+    let (project, line) := word line;
+    let (age, line) := word line;
+    let (answer, _) := word line;
+    match port_in number with
+      | none   -> so_far
+      | some n -> cons ((port_of n project (read age), answer_of answer), so_far)
+  )
+
+let port_of : tcp_port -> str -> u32 -> port / alloc, fail oom, state :=
+  | number project age -> port (
+    number  := number,
+    pid     := number,
+    parent  := 1,
+    name    := copied (own "web"),
+    file    := "web.js",
+    project := match project with
+      | "-" -> nothing ()
+      | _   -> clean project,
+    age     := age,
+    started := exact "Fri Jan  1 21:00:00 2027",
+    agent   := command.nobody,
+    way     := some wire.four,
+    more    := box (
+      ports.more (
+        others  := nil,
+        what    := copied (own "web.js"),
+        script  := nothing (),
+        called  := nothing (),
+        branch  := nothing (),
+        network := false,
+        users   := nothing (),
+        callers := nil,
+        places  := nothing (),
+      )
+    ),
+  )
+
+let answer_of : str -> ask.answer / alloc, fail oom :=
+  | "page"  -> ask.paged (copied (own "Garden plan"))
+  | "json"  -> ask.without (own "no page (JSON)") (own "http")
+  | "https" -> ask.without (own "no page (asks for https)") (own "https")
+  | "none"  -> ask.without (own "not web")   (own "")
+  | _       -> ask.without (own "no answer") (own "")
+
+let word : str -> (str, str) :=
+  | line -> match text.cut " " line with
+    | some (first, rest) -> (first, text.trim_start rest)
+    | none               -> (line, "")
+
+let read : str -> u32 :=
+  | digits -> match u32.parse digits with
+    | ok n  -> n
+    | err _ -> 0

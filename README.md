@@ -50,6 +50,7 @@ Copy `.work/portusage` to a folder in your `PATH`.
 portusage          # all ports, by project
 portusage 3000     # all that is known about one port
 portusage watch    # each server that starts or ends from now on
+portusage wait     # the address of this project's server, once it has a page
 portusage --help
 ```
 
@@ -65,6 +66,15 @@ In a terminal, the page of one port has a QR code that opens it on a phone in th
 ```
 
 It looks every two seconds. A server that is back at its port within some five seconds gets no line, and neither do the ports of Mac apps without a page. `was 3001` means that the same script had that port before.
+
+`portusage wait` is for a script or an agent that has just started a server and does not know its port:
+
+```
+~/shop/fix-cart $ portusage wait
+http://localhost:3001
+```
+
+It waits until a server of the project in this folder has a page, and prints only the address. If there are several, it takes the one that started last. `portusage wait 3000` waits for that port, where any answer over HTTP will do. After 60 seconds it gives up with status 1.
 
 Set `NO_COLOR` to turn off colors, and with them the code.
 
