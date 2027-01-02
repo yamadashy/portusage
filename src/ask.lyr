@@ -1,6 +1,6 @@
-// The only file that uses the network. It calls this computer and nothing else: a caller
-// chooses one of two addresses, and both are written here. It sends the texts below, and
-// a redirect can change the path in them but neither the address nor the port.
+// Asks one port for its page and follows its redirects. Which computer and which port is
+// asked is settled once, in page. The rest gets a function that calls there, and its types
+// have no net, so a redirect can change the path and nothing else.
 let env.core.(
   array.(slice, vec),
   bool.(bool, false, true),
@@ -14,40 +14,25 @@ let env.core.(
   task.(async, future, race),
   text.(bytes, str, string),
 )
-let env.std.(net.tcp, process, time)
-let env.(label, label.(copied, nothing, own, safe, safe_str, view), octets, reply)
-
-// The two addresses of this computer that only itself can reach.
-let {pub} loopback := (
-  | four
-  | six
+let env.std.(process, time)
+let env.(
+  label,
+  label.(copied, nothing, own, safe, safe_str, view),
+  reply, wire,
+  wire.(away, closed, ending, late, loopback, refused, said, secure, words),
 )
-
-let address : loopback -> string / alloc, fail oom :=
-  | four -> "127.0.0.1"
-  | six  -> "::1"
 
 // All that one port may take, from the call to the end of its answer.
 let limit := time.duration (nanoseconds := 800000000,)
 
-// How a talk has ended.
-let ending := (
-  | late
-  | refused
-  | closed
-  | secure
-  | away
-  | said
-)
-
 // One place for the bytes of all ports. A port takes up to 240 KB of it.
 let desks := arena 64000000
 
-// How many redirects to the same port were followed: three at most, and one more at a time.
-// A write that breaks a rule does not build.
-let hops  := refine u32 (| n -> n ≤ 3) (| old new -> new = old + 1)
+// How many redirects to the same port may still follow. No caller can ask for more.
+let hops := refine u32 (| n -> n ≤ 3)
 
-let trail := (followed : hops,)
+// Whether one was followed, also in a talk that comes too late.
+let trail := (moved : bool,)
 
 // What a port has said. title is that of a page, or "", and said what to tell of a port
 // that has no page. scheme is how to open it in a browser, or "".
@@ -63,13 +48,15 @@ let {pub} page :
   loopback -> u32 -> answer / alloc, async, diverge, fail oom, net, state :=
   | way port -> (
     let data  := mut (vec.empty_in desks ());
-    let trail := mut (trail (followed := 0,));
-    let talk  := future (visit way port "/" data trail);
-    let end   := future (after_limit ());
-    let how   := (race (talk, end)).await;
-    match trail.followed with
-      | 0 -> judged how (vec.view data)
-      | _ -> behind_redirect how (vec.view data)
+    let trail := mut (trail (moved := false,));
+    let talk  := future (
+      visit (wire.call way port) (reply.target_of port) 3 "/" data trail
+    );
+    let end := future (after_limit ());
+    let how := (race (talk, end)).await;
+    match trail.moved with
+      | false -> judged how (vec.view data)
+      | true  -> behind_redirect how (vec.view data)
   )
 
 let judged : ending -> bytes -> answer / alloc, fail oom, state :=
@@ -137,125 +124,31 @@ let after_limit : () -> ending / async :=
     late
   )
 
-// Ask for the page, and once more in TLS if the other side hangs up on that. trail
-// counts the redirects that are followed, also of a talk that comes too late.
+// Ask for the page, and once more in TLS if the other side hangs up on that. call and
+// target know the port, and nobody here does. left goes down with each redirect, which
+// shows that the loop ends.
 let visit :
-  loopback -> u32 -> string -> mut (vec u8) -> mut trail ->
-    ending / alloc, async, diverge, fail oom, net, state :=
-  | way port path data trail -> (
-    match talked way port (request port (string.view path)) data with
-      | closed when trail.followed = 0 -> secured way port data
-      | said ->
-        onward way port (
-          reply.target_of port (string.view path) (vec.view data)
-        ) data trail
+  (words -> mut (vec u8) -> ending / (alloc, fail oom, state, e)) ->
+    (str -> bytes -> reply.target / (alloc, fail oom)) -> hops -> string ->
+    mut (vec u8) -> mut trail -> ending / (alloc, fail oom, state, e) :=
+  | call target left path data trail -> (
+    match call (wire.page (string.view path)) data with
+      | closed when ¬trail.moved -> call wire.hello data
+      | said -> (
+        let next := target (string.view path) (vec.view data);
+        onward call target left next data trail
+      )
       | how  -> how
   )
 
 let onward :
-  loopback -> u32 -> reply.target -> mut (vec u8) -> mut trail ->
-    ending / alloc, async, diverge, fail oom, net, state :=
-  | way port (reply.goes path) data trail -> (
-    match trail.followed with
-      | n when n < 3 -> (
-        trail.followed := n + 1;
-        vec.truncate 0 data;
-        visit way port path data trail
-      )
-      | _            -> said
-  )
-  | _ _ reply.leaves _ _ -> away
-  | _ _ _ _ _            -> said
-
-let request : u32 -> str -> string / alloc, fail oom :=
-  | port path -> (
-    let first := "GET ${path} HTTP/1.0\r\nHost: localhost:${port}\r\n";
-    let rest  := "Accept: text/html, */*;q=0.5\r\nUser-Agent: portusage\r\n";
-    "${first}${rest}Connection: close\r\n\r\n"
-  )
-
-let talked :
-  loopback -> u32 -> string -> mut (vec u8) ->
-    ending / alloc, async, diverge, fail oom, net, state :=
-  | way port asked data -> match tcp.connect (address way) port (told asked data) with
-    | ok how -> how
-    | err _  -> refused
-
-let told :
-  string -> mut (vec u8) -> ref tcp.stream ->
-    ending / alloc, async, diverge, fail oom, net, state :=
-  | asked data peer -> (
-    let _ := tcp.write peer (str.bytes (string.view asked));
-    heard reply.most 0 data peer
-  )
-
-// Read until the answer is complete, the title is there or the other side has closed. left
-// counts bytes, of which each round takes one or more. It shows that the loop ends.
-let heard :
-  u32 -> u32 -> mut (vec u8) -> ref tcp.stream ->
-    ending / alloc, async, fail oom, net, state :=
-  | 0 _ _ _ -> said
-  | left goal data peer -> (
-    let from := vec.len data;
-    match tcp.read_into peer 16384 data with
-      | ok n when 0 < n -> (
-        let next := aim goal (vec.view data);
-        match 0 < next ∧ next ≤ vec.len data ∨ reply.most ≤ vec.len data with
-          | true  -> said
-          | false -> match ended from (vec.view data) with
-            | true  -> said
-            | false -> heard (left - 1) next data peer
-      )
-      | _ when vec.len data = 0 -> closed
-      | _                       -> said
-  )
-
-let aim : u32 -> bytes -> u32 :=
-  | 0 data -> reply.worth data
-  | goal _ -> goal
-
-// Look for the end of a title in the new bytes alone, with a few before them since a
-// read can cut it. So a server that sends single bytes cannot keep the others waiting.
-let ended : u32 -> bytes -> bool :=
-  | from data -> (
-    let start := match 8 < from with
-      | true  -> from - 8
-      | false -> 0;
-    match octets.find "</title" start data with
-      | none   -> false
-      | some _ -> reply.has_title data
-  )
-
-// A server of TLS closes when it gets a request in the clear. Greet it in its own way:
-// this is the start of a talk that goes no further.
-let secured :
-  loopback -> u32 -> mut (vec u8) ->
-    ending / alloc, async, diverge, fail oom, net, state :=
-  | way port data -> match tcp.connect (address way) port (greeted data) with
-    | ok how -> how
-    | err _  -> closed
-
-let hello :=
-  bytes
-    "\x16\x03\x01\x00\x33\x01\x00\x00\x2f\x03\x03portusage asks if you speak TLS.\x00\x00\x08\xc0\x2f\xc0\x2b\x13\x01\x00\x9c\x01\x00"
-
-let greeted :
-  mut (vec u8) -> ref tcp.stream ->
-    ending / alloc, async, diverge, fail oom, net, state :=
-  | data peer -> (
-    let _   := tcp.write peer hello;
-    let _   := tcp.read_into peer 1000 data;
-    let how := greeting (vec.view data);
+  (words -> mut (vec u8) -> ending / (alloc, fail oom, state, e)) ->
+    (str -> bytes -> reply.target / (alloc, fail oom)) -> hops -> reply.target ->
+    mut (vec u8) -> mut trail -> ending / (alloc, fail oom, state, e) :=
+  | call target left (reply.goes path) data trail when 0 < left -> (
+    trail.moved := true;
     vec.truncate 0 data;
-    how
+    visit call target (left - 1) path data trail
   )
-
-// Both a greeting and a refusal of TLS start with a number of their own and a 3.
-let greeting : bytes -> ending :=
-  | data when 1 < slice.len data -> (
-    match (data[0], data[1]) with
-      | (22, 3) -> secure
-      | (21, 3) -> secure
-      | _       -> closed
-  )
-  | _                            -> closed
+  | _ _ _ reply.leaves _ _ -> away
+  | _ _ _ _ _ _            -> said

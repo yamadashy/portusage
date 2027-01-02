@@ -22,6 +22,7 @@ let env.(
   label.(bare, copied, nothing, own, view),
   memory, ports,
   ports.(port),
+  wire,
 )
 
 // An answer that is asked for has the name of the server, which the file does not keep. So
@@ -98,7 +99,7 @@ let looked :
 let without_end : (string, string) -> (string, string) / alloc, fail oom :=
   | (told, file) -> (told, "${text.trim_end (string.view file)}")
 
-let server : ask.loopback -> u32 -> ask.answer / alloc, fail oom :=
+let server : wire.loopback -> u32 -> ask.answer / alloc, fail oom :=
   | _ 3003 -> said true  "shop" ""
   | _ _    -> said false ""     "no page (404)"
 

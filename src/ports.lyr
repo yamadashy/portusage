@@ -12,11 +12,12 @@ let env.core.(
 )
 let env.std.(cmp.(by, then, words), list, list.(cons, list, nil), text)
 let env.(
-  ask.(four, loopback, six),
   command.(agent, no_server, nobody, process),
   git, label,
   label.(copied, copy_of, nothing, number, own, safe, safe_str, view),
-  octets, words,
+  octets,
+  wire.(four, loopback, six),
+  words,
 )
 let env.lsof.(family, link, socket, v4, v6)
 

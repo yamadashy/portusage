@@ -9,7 +9,7 @@ let env.core.(
   text.(bytes),
 )
 let env.std.io.(println)
-let env.(ask, label, title)
+let env.(ask, label, title, wire)
 
 let title_of : bytes -> label.safe / alloc, async, diverge, fail oom, state :=
   | page -> match title.find_title 0 page with
@@ -17,7 +17,7 @@ let title_of : bytes -> label.safe / alloc, async, diverge, fail oom, state :=
     | none      -> called ()
 
 let called :=
-  | () -> match ask.page ask.four 80 with
+  | () -> match ask.page wire.four 80 with
     | ask.answer (page := _, title := title, said := _, server := _, scheme := _) ->
       title
 
