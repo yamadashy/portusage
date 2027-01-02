@@ -14,7 +14,7 @@ let env.std.(cmp.(by, then, words), list, list.(cons, list, nil), text)
 let env.(
   ask.(four, loopback, six),
   command.(agent, no_server, nobody, process),
-  git, label
+  git, label, octets,
 )
 let env.lsof.(family, link, socket, v4, v6)
 
@@ -74,7 +74,7 @@ let gathered : list bundle -> socket -> list bundle / alloc, fail oom :=
     let (number, pid) := (s.port, s.pid);
     cons (
       bundle (number := number, places := cons (s, nil), pids := cons (pid, nil)),
-      rest
+      rest,
     )
   )
 
@@ -292,7 +292,7 @@ let same_host : str -> str -> bool :=
   | near far -> text.equal (host_of near) (host_of far)
 
 let host_of : str -> str :=
-  | place -> match text.cut_last ":" place with
+  | place -> match octets.cut_last ":" place with
     | some (host, _) -> host
     | none           -> place
 

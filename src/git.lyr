@@ -11,6 +11,7 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(fs, fs.path, text)
+let env.octets
 
 // The names of the project and the branch, or "" twice without a repository. The
 // nearest folder with .git counts, from this one up. In a worktree .git is a file.
@@ -42,7 +43,7 @@ let elsewhere : str -> ref string -> (string, string) / alloc, fail oom, fs.read
       )
 
 let named : str -> str -> string / alloc, fail oom :=
-  | folder home -> match text.cut_last "/worktrees/" home with
+  | folder home -> match octets.cut_last "/worktrees/" home with
     | none          -> "${path.name folder}"
     | some (git, _) -> "${repository git}/${path.name folder}"
 

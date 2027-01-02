@@ -12,7 +12,7 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(fs, list, list.(cons, list, nil), num.u32, option, text)
-let env.(ask, command.(process), label, ports, ports.(port))
+let env.(ask, command.(process), label, octets, ports, ports.(port))
 
 // One line of the file. outcome is page, or the words for what came instead of one.
 let {pub} entry := (
@@ -45,7 +45,7 @@ let {pub} text_in : str -> string / alloc, fail oom, fs.read :=
 // its line break, since half an outcome or half a title would look like another one. The
 // start stays as ps prints it, with two blanks before a day below 10, and is never shown.
 let {pub} read : str -> list entry / alloc, fail oom, state :=
-  | source -> match text.cut_last "\n" source with
+  | source -> match octets.cut_last "\n" source with
     | none            -> nil
     | some (whole, _) -> text.lines with_line nil whole
 

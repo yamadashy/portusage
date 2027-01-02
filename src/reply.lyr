@@ -240,7 +240,7 @@ let beside : str -> str -> target / alloc, fail oom :=
     match (text.starts "?" place, text.has ":" (before_query place)) with
       | (true, _) -> goes "${front}${place}"
       | (_, true) -> leaves
-      | _ -> match text.cut_last "/" front with
+      | _ -> match octets.cut_last "/" front with
         | some (above, _) -> goes "${above}/${place}"
         | none            -> goes "/${place}"
   )

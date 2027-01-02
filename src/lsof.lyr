@@ -11,6 +11,7 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(list, list.(cons, list, nil), num.u32, text)
+let env.octets
 
 // An address on which a process listens. host is as in *, 127.0.0.1 or [::1].
 let {pub} socket := (
@@ -85,7 +86,7 @@ let fact :
     named (family, "${place}"),
     sockets,
     links,
-    processes
+    processes,
   )
   | "T" "ST=LISTEN" (named (family, place)) sockets links (cons (p, rest)) -> (
     let more := listening family p.pid (string.view place) sockets;
@@ -104,13 +105,13 @@ let number : str -> u32 :=
     | err _ -> 0
 
 let listening : family -> u32 -> str -> list socket -> list socket / alloc, fail oom :=
-  | family pid place sockets -> match text.cut_last ":" place with
+  | family pid place sockets -> match octets.cut_last ":" place with
     | none -> sockets
     | some (host, digits) -> (
       let port := number digits;
       cons (
         socket (port := port, pid := pid, family := family, host := "${host}"),
-        sockets
+        sockets,
       )
     )
 
@@ -126,6 +127,6 @@ let connected : u32 -> str -> list link -> list link / alloc, fail oom :=
     )
 
 let port_of : str -> u32 :=
-  | place -> match text.cut_last ":" place with
+  | place -> match octets.cut_last ":" place with
     | none             -> 0
     | some (_, digits) -> number digits
