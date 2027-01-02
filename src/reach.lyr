@@ -1,7 +1,7 @@
 // How other devices reach a port, as ifconfig and Tailscale know it. Nothing here has an
 // effect on anything.
 let env.core.(
-  bool.(bool, false),
+  bool.(bool, false, true),
   effect.(fail, state),
   failure.(oom),
   mem.(alloc, ref),
@@ -38,7 +38,7 @@ let here : str -> safe_str -> tcp_port -> str -> safe / alloc, fail oom :=
   | _ _ _ _ -> label.nothing ()
 
 // The page whose server stands behind this part of the answer. A browser takes the port 443
-// by itself.
+// by itself, and 80 for http.
 let published : str -> str -> (safe, bool) / alloc, fail oom, state :=
   | front served -> (
     let (rest, path) := name_in front;
@@ -46,13 +46,25 @@ let published : str -> str -> (safe, bool) / alloc, fail oom, state :=
     let open   := "\"${host}\": true";
     let public := octets.has (string.view open) served;
     let path   := label.clean (octets.without "/" path);
+    let (scheme, usual) := match speaks_plain host served with
+      | true  -> (own "http://",  ":80")
+      | false -> (own "https://", ":443");
     (
-      label.joined (own "https://") (
-        label.plain_only (octets.without ":443" host)
-      ) (view path),
+      label.joined scheme (label.plain_only (octets.without usual host)) (view path),
       public,
     )
   )
+
+// Whether a host with its port is published without TLS. The ports have a list of their own.
+let speaks_plain : str -> str -> bool / alloc, fail oom :=
+  | host served -> match octets.cut_last ":" host with
+    | none -> false
+    | some (_, port) -> (
+      let front := "\"${port}\": {";
+      match octets.cut (string.view front) served with
+        | none           -> false
+        | some (_, rest) -> octets.starts "\"HTTP\"" (text.trim_start rest)
+    )
 
 // Tailscale answers in JSON. There the name of a host stands above its paths, and a path
 // above the server that answers there. This is the offset of a port of this Mac, or 0 if it
