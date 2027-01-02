@@ -54,35 +54,22 @@ let added :
 let made :
   ref (list lsof.process) -> ref argv.row ->
     process / alloc, fail oom, existing, state :=
-  | nil r -> (
-    let what  := label.clean (string.view (argv.first_name r.line));
-    let name  := "${what}";
-    let agent := agent_called (string.view what);
-    process (
-      pid     := r.pid,
-      parent  := r.parent,
-      age     := r.age,
-      started := "${r.started}",
-      what    := what,
-      name    := name,
-      script  := "",
-      file    := "",
-      called  := "",
-      runtime := false,
-      app     := false,
-      folder  := "",
-      agent   := agent,
-    )
-  )
+  | nil r -> run_by r "" (argv.first_name r.line, false) (argv.nothing ()) ""
   | (cons (p, _)) r when p.pid = r.pid -> (
-    let folder  := string.view p.folder;
-    let runtime := is_runtime (string.view p.name);
-    let ran     := match runtime with
-      | true  -> argv.script folder r.line
-      | false -> argv.nothing ();
-    let (own, app) := match runtime with
-      | true  -> ("${p.name}", false)
-      | false -> named (string.view p.name) (argv.app_of folder r.line);
+    let (name, folder) := (string.view p.name, string.view p.folder);
+    match is_runtime name with
+      | true  -> run_by r name ("${name}", false) (argv.script folder r.line) folder
+      | false ->
+        run_by r name (named name (argv.app_of folder r.line)) (argv.nothing ()) folder
+  )
+  | (cons (_, rest)) r -> made rest r
+
+// The record of a process. name is the one that lsof knows, or "". own is what to call the
+// program, and whether that is the name of an app, and ran the script that it runs.
+let run_by :
+  ref argv.row -> str -> (string, bool) -> argv.ran -> str ->
+    process / alloc, fail oom, state :=
+  | r name (own, app) ran folder -> (
     let first  := argv.first_name r.line;
     let own    := label.clean (string.view own);
     let script := label.clean (path.name (string.view ran.file));
@@ -91,7 +78,7 @@ let made :
     let agent  :=
       agent_called (string.view short)
         |> or_agent (agent_called (string.view first))
-        |> or_agent (agent_called (string.view p.name));
+        |> or_agent (agent_called name);
     process (
       pid     := r.pid,
       parent  := r.parent,
@@ -102,13 +89,12 @@ let made :
       script  := script,
       file    := ran.file,
       called  := called,
-      runtime := runtime,
+      runtime := is_runtime name,
       app     := app,
       folder  := "${folder}",
       agent   := agent,
     )
   )
-  | (cons (_, rest)) r -> made rest r
 
 // An agent is known by any of its names, since the file of the program can be called after
 // its version. The app Claude is another program, and its name starts with a capital.
