@@ -64,13 +64,13 @@ let main :
     exit / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, net, process, state :=
   | () -> match answered (argument 0) (argument 1) with
     | misused -> usage ()
-    | helped  -> printed "${help}"
+    | helped  -> printed (ref "${help}")
     | failed cause -> (
       warn "portusage: ${label.bare (view cause)}";
       failure 1
     )
     | shown (lines, folder, next) -> (
-      let how := printed (paint.text_of lines);
+      let how := printed (paint.text_of (ref lines));
       memory.save (string.view folder) next;
       how
     )
@@ -91,7 +91,7 @@ let usage : () -> exit / alloc, fail oom, io :=
     failure 2
   )
 
-let printed : string -> exit / io :=
+let printed : ref string -> exit / io :=
   | text -> match print text with
     | ok _  -> success
     | err _ -> failure 1
@@ -203,7 +203,9 @@ let table :
     line / alloc, fail oom, io, process :=
   | processes seen -> (
     let colors  := run.colors ();
-    let columns := run.columns () |> option.or_value groups.widest;
+    let columns := match run.columns () with
+      | some found -> found
+      | none       -> groups.widest;
     groups.shown colors columns processes seen
   )
 

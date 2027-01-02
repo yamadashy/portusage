@@ -219,7 +219,8 @@ let shown : bool -> u32 -> str -> string / alloc, diverge, fail oom, state :=
   | colors columns table -> (
     let seen := list.reverse (text.lines with_port nil table);
     let runs := cons (client (), nil);
-    let all  := paint.text_of (groups.shown colors columns (ref runs) (ref seen));
+    let all  := groups.shown colors columns (ref runs) (ref seen);
+    let all  := paint.text_of (ref all);
     text.replace "\u{1b}" "^" (string.view all)
   )
 

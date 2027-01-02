@@ -479,10 +479,10 @@ let cart : bool -> u32 -> str -> string / alloc, diverge, fail oom, state :=
     let far  := heard (cards := "${cards}", served := "");
     let none := nil;
     let runs := nil;
-    let all  := paint.text_of (
-      detail.shown colors columns (ref far) (ref none) (ref runs) (ref p) (ref seen)
+    let all  := detail.shown colors columns (ref far) (ref none) (ref runs) (ref p) (
+      ref seen
     );
-    escaped all
+    escaped "${paint.text_of (ref all)}"
   )
 
 let escaped : string -> string / alloc, diverge, fail oom :=
@@ -525,6 +525,9 @@ let told :
     string / alloc, diverge, fail oom, state :=
   | _ _ _ _ nil _ _ _ -> "nothing"
   | number colors columns far (cons (p, _)) all runs seen when p.number = number ->
-    paint.text_of (detail.shown colors columns far all runs p seen)
+    words_of (detail.shown colors columns far all runs p seen)
   | number colors columns far (cons (_, rest)) all runs seen ->
     told number colors columns far rest all runs seen
+
+let words_of : paint.line -> string / alloc, fail oom :=
+  | all -> "${paint.text_of (ref all)}"

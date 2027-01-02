@@ -52,7 +52,7 @@ let {pub} width : ref line -> u32 :=
   | l -> l.at
 
 // The text for the output.
-let {pub} text_of : line -> string :=
+let {pub} text_of : ref {r} line -> ref {r} string :=
   | l -> l.text
 
 let {pub} is_blank : ref line -> bool :=
