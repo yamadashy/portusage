@@ -14,10 +14,7 @@ let env.core.(
   text.(str, string),
 )
 let env.std.(
-  host.(
-    command, finished, program, reason, variable, with_argument, with_error_taken,
-    with_variable,
-  ),
+  host.(command, finished, program, reason, variable, with_argument, with_error_taken),
   fs,
   list.(list),
   process, terminal, text,
@@ -28,30 +25,15 @@ let env.(
   argv.(existing),
   command, label,
   label.(joined, own, safe, safe_str, view),
-  lan, lsof,
+  lan, lsof, octets,
 )
 
-// All TCP sockets, and with them the working directory of each process. One start for
-// both takes less time than one after the other. The language makes lsof print a name
-// in Japanese as it is and any other byte as an escape, so its output is always a text.
-let files : () -> command / alloc, fail oom :=
-  | () ->
-    program "/usr/sbin/lsof"
-      |> with_argument "-w"
-      |> with_argument "-nP"
-      |> with_argument "-iTCP"
-      |> with_argument "-d"
-      |> with_argument "cwd"
-      |> with_argument "-FpcftnT"
-      |> with_variable "LC_ALL" "en_US.UTF-8"
-
-// All processes. Without a language ps spells each byte outside of ASCII.
-let family : () -> command / alloc, fail oom :=
-  | () ->
-    program "/bin/ps"
-      |> with_argument "-axww"
-      |> with_argument "-o"
-      |> with_argument "pid=,ppid=,etime=,lstart=,args="
+// A command as one would write it in a shell. Each word is an argument, and left counts them.
+let spelled : u32 -> str -> command / alloc, fail oom :=
+  | left line -> match octets.cut_last " " line with
+    | some (front, word) when 0 < left ->
+      spelled (left - 1) front |> with_argument "${word}"
+    | _                                -> program "${line}"
 
 // What listens, what is connected and what runs, all from one moment, or what is wrong.
 let {pub} snapshot :
@@ -81,14 +63,25 @@ let on_disk : (() -> a / (existing, state, e)) -> a / (fs.read, state, e) :=
   )
   | x -> x
 
+// All processes. Without a language ps spells each byte outside of ASCII.
 let text_of_ps :
   () -> result argv.output safe / alloc, async, fail oom, process, state :=
-  | () -> match text_of (own "ps") (family ()) with
-    | ok text   -> ok (argv.sealed text)
-    | err cause -> err cause
+  | () ->
+    match text_of (own "ps") (
+      spelled 9 "/bin/ps -axww -o pid=,ppid=,etime=,lstart=,args="
+    ) with
+      | ok text   -> ok (argv.sealed text)
+      | err cause -> err cause
 
+// All TCP sockets, and with them the working directory of each process. One start for
+// both takes less time than one after the other. The language makes lsof print a name
+// in Japanese as it is and any other byte as an escape, so its output is always a text.
 let text_of_lsof : () -> result string safe / alloc, async, fail oom, process, state :=
-  | () -> text_of (own "lsof") (files ())
+  | () -> (
+    let line :=
+      "/usr/bin/env LC_ALL=en_US.UTF-8 /usr/sbin/lsof -w -nP -iTCP -d cwd -FpcftnT";
+    text_of (own "lsof") (spelled 9 line)
+  )
 
 let text_of :
   safe_str -> command -> result string safe / alloc, async, fail oom, process, state :=
@@ -108,7 +101,7 @@ let {pub} written :
   | _ ended when ended.status < 2 ∧ 0 < str.len (string.view ended.text) ->
     ok ended.text
   | name ended -> (
-    let said := label.clean (first_line (string.view ended.error));
+    let said := label.clean (octets.before "\n" (string.view ended.error));
     match label.bare (view said) with
       | "" -> err (silent name (u32 ended.status))
       | _  -> err (joined name (own " failed: ") (view said))
@@ -121,11 +114,6 @@ let silent : safe_str -> u32 -> safe / alloc, fail oom :=
       own " and did not say why"
     )
   )
-
-let first_line : str -> str :=
-  | said -> match text.cut "\n" said with
-    | some (line, _) -> line
-    | none           -> said
 
 // The address of this Mac in its network, or "". Only a port that listens at every address
 // needs it.
