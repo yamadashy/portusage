@@ -1,6 +1,6 @@
-// The only file that starts programs. It starts four, with words that stand here and not
-// one from outside, and all of them only read: lsof, ps, stty and test. ps prints the
-// command line of every process, so its output is sealed at once, see argv.lyr.
+// The only file that starts programs. It starts two, with words that stand here and not
+// one from outside, and both only read: lsof and ps. ps prints the command line of every
+// process, so its output is sealed at once, see argv.lyr.
 // Of the environment it takes two variables of this program itself: HOME and NO_COLOR.
 let env.core.(
   bool.(bool, false, true),
@@ -16,11 +16,12 @@ let env.core.(
 let env.std.(
   host.(
     command, program, reason, request, request_parts, request_words, variable,
-    with_argument, with_input_from, with_variable,
+    with_argument, with_variable,
   ),
   fs,
   list.(list),
-  num.u32, process, text,
+  process, terminal,
+  terminal.(error, extent, input, output),
 )
 let env.(argv, argv.(existing), command, lsof)
 
@@ -50,12 +51,6 @@ let family : () -> command / alloc, fail oom :=
       |> with_argument "-axww"
       |> with_argument "-o"
       |> with_argument "pid=,ppid=,etime=,lstart=,args="
-
-let size : () -> command / alloc, fail oom :=
-  | () ->
-    program "/bin/stty"
-      |> with_argument "size"
-      |> with_input_from "/dev/tty"
 
 // What listens, what is connected and what runs, all from one moment, or what is wrong.
 let {pub} snapshot :
@@ -100,32 +95,26 @@ let text_of_lsof : () -> result string u32 / alloc, async, fail oom, process :=
       | err cause    -> err cause
   )
 
-// The columns of the terminal, or none if there is no terminal. Then nothing starts. One
-// whose size nobody has set says 0. Less than 40 have no room for a row, so they count as
-// unknown too.
-let {pub} columns : () -> option u32 / alloc, async, fail oom, process :=
-  | () -> match process.output (size ()) with
-    | err _    -> none
-    | ok ended -> match text.cut " " (text.trim (string.view ended.text)) with
-      | none -> none
-      | some (_, digits) -> match u32.parse digits with
-        | ok n when 39 < n -> some n
-        | _                -> none
+// The columns of the terminal, or none without one. In portusage | less the output is a
+// pipe, and the errors and the input still belong to the terminal. Less than 40 columns
+// have no room for a row, so they count as unknown too.
+let {pub} columns : () -> option u32 / io :=
+  | () -> match first_size () with
+    | some found when 39 < found.columns -> some found.columns
+    | _                                  -> none
 
-// Whether the output goes to a terminal and nobody has asked for a plain one. test has
-// the output of this program, and ends with 0 if that is a terminal.
-let {pub} colors : () -> bool / alloc, async, fail oom, process :=
+let first_size : () -> option extent / io :=
+  | () -> match terminal.size output with
+    | some found -> some found
+    | none -> match terminal.size error with
+      | some other -> some other
+      | none       -> terminal.size input
+
+// Whether the output goes to a terminal and nobody has asked for a plain one.
+let {pub} colors : () -> bool / io, process :=
   | () -> match variable "NO_COLOR" with
     | ok (some value) when 0 < str.len (string.view value) -> false
-    | _ -> match process.run (shows ()) with
-      | ok 0 -> true
-      | _    -> false
-
-let shows : () -> command / alloc, fail oom :=
-  | () ->
-    program "/bin/test"
-      |> with_argument "-t"
-      |> with_argument "1"
+    | _ -> terminal.is_terminal output
 
 // The folder of the user, or "".
 let {pub} home : () -> string / process :=

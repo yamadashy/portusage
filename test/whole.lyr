@@ -239,8 +239,12 @@ let allowed : ref string -> u32 -> string -> string / alloc, diverge, fail oom :
 let allowing : string -> string / alloc, fail oom :=
   | port -> "(allow network-outbound (remote ip \"localhost:${port}\"))"
 
-// Without a terminal, whoever runs the test.
-let no_terminal : str := "(deny file-read* file-write* (literal \"/dev/tty\"))"
+// Without a terminal at any of its streams, whoever runs the test.
+let alone : command -> command / alloc, fail oom :=
+  | start ->
+    start
+      |> with_input_from "/dev/null"
+      |> with_error_taken
 
 let told : command -> string / alloc, async, fail oom, process :=
   | start -> match process.output start with
@@ -252,7 +256,7 @@ let told : command -> string / alloc, async, fail oom, process :=
 let plain :
   ref string -> ref string -> string ->
     string / alloc, async, diverge, fail oom, process :=
-  | top base home -> told (portusage top base home "${no_terminal}")
+  | top base home -> told (alone (portusage top base home ""))
 
 // The program of a terminal of so many columns, which script makes. how is NO_COLOR, with
 // its value, or what stands between portusage and the terminal.
@@ -265,20 +269,20 @@ let in_terminal :
     let _     := process.run size;
     let start := portusage (ref top) (ref base) "${top}/home" "";
     match string.view how with
-      | "piped"     -> (
-        let _ := print (told start);
-        success
-      )
-      | "colors"    -> ran start
-      | "NO_COLOR=" -> ran (start |> with_variable "NO_COLOR" "")
-      | _           -> ran (start |> with_variable "NO_COLOR" "1")
+      | "colors"    -> run_quietly start
+      | "NO_COLOR=" -> run_quietly (start |> with_variable "NO_COLOR" "")
+      | "NO_COLOR"  -> run_quietly (start |> with_variable "NO_COLOR" "1")
+      | "piped"     -> show (told start)
+      | "both"      -> show (told (with_error_taken start))
+      | _           -> show (told (alone start));
+    success
   )
 
-let ran : command -> exit / alloc, async, fail oom, process :=
-  | start -> match process.run start with
-    | ok 0 -> success
-    | ok n -> failure n
-    | _    -> failure 99
+let show : string -> () / io :=
+  | words -> (
+    let _ := print words;
+    ()
+  )
 
 // From here on: what is compared.
 
@@ -504,24 +508,30 @@ let with_kept :
 
 // From here on: terminals.
 
-// The columns of each terminal and what stands between it and portusage.
+// The columns of each terminal and what stands between it and portusage: nothing, a pipe
+// for the output, one for the errors too, or something for the input as well.
 let terminal : u32 -> (str, str) :=
-  | 0 -> ("100", "colors")
-  | 1 -> ("100", "NO_COLOR=1")
-  | 2 -> ("100", "NO_COLOR=")
-  | 3 -> ("100", "piped")
-  | 4 -> ("140", "colors")
-  | 5 -> ("80",  "colors")
-  | 6 -> ("60",  "colors")
-  | 7 -> ("40",  "colors")
-  | 8 -> ("39",  "colors")
-  | _ -> ("0",   "colors")
+  | 0  -> ("100", "colors")
+  | 1  -> ("100", "NO_COLOR")
+  | 2  -> ("100", "NO_COLOR=")
+  | 3  -> ("100", "piped")
+  | 4  -> ("140", "colors")
+  | 5  -> ("80",  "colors")
+  | 6  -> ("60",  "colors")
+  | 7  -> ("40",  "colors")
+  | 8  -> ("39",  "colors")
+  | 9  -> ("0",   "colors")
+  | 10 -> ("60", "piped")
+  | 11 -> ("60", "both")
+  | _  -> ("60", "alone")
+
+let number_of_terminals : u32 := 13
 
 let terminals :
   ref string -> ref string ->
     () / alloc, async, diverge, fail oom, fs.read, fs.write, io, process :=
   | top base -> (
-    all_terminals top base 0 10;
+    all_terminals top base 0 number_of_terminals;
     check top "has colors and links in a terminal" (
       yes (text.has (string.view (link base)) (string.view (shown top 0)))
     ) "yes";
@@ -535,10 +545,24 @@ let terminals :
     same top base "140 columns" 4;
     same top base "39 columns"  8;
     same top base "an unknown width" 9;
-    fits top base "80" 5;
-    fits top base "60" 6;
-    fits top base "40" 7;
+    same top base "no terminal" 12;
+    fits top base "80" "" 5;
+    fits top base "60" "" 6;
+    fits top base "40" "" 7;
+    pipes top base;
     once top base
+  )
+
+// The terminal still has a say while the errors or the input belong to it.
+let pipes :
+  ref string -> ref string -> () / alloc, diverge, fail oom, fs.read, fs.write, io :=
+  | top base -> (
+    fits top base "60" " in a pipe" 10;
+    fits top base "60" " in a pipe with the errors" 11;
+    let words := bare (string.view (shown top 12));
+    check top "is wider than 60 columns without a terminal" (
+      yes (60 < widest (ref words))
+    ) "yes"
   )
 
 // All at the same time. Each output goes to a file.
@@ -614,17 +638,22 @@ let same :
 
 // No line is wider than the terminal, and each page still has its whole address.
 let fits :
-  ref string -> ref string -> str -> u32 ->
+  ref string -> ref string -> str -> str -> u32 ->
     () / alloc, diverge, fail oom, fs.read, fs.write, io :=
-  | top base columns number -> (
+  | top base columns where number -> (
     let words := bare (string.view (shown top number));
-    let wide  := text.lines wider 0 (string.view words);
+    let wide  := widest (ref words);
     let most  := u32.parse columns |> result.or_value 0;
-    check top "fits in ${columns} columns" (yes (20 < wide ∧ wide ≤ most)) "yes";
-    check top "cuts no address in ${columns} columns" (
+    check top "fits in ${columns} columns${where}" (
+      yes (20 < wide ∧ wide ≤ most)
+    ) "yes";
+    check top "cuts no address in ${columns} columns${where}" (
       text.lines (with_address base) "" (string.view words)
     ) "${addresses}"
   )
+
+let widest : ref string -> u32 / diverge :=
+  | words -> text.lines wider 0 (string.view words)
 
 let wider : u32 -> str -> u32 / diverge :=
   | so_far line -> u32.greatest so_far (grapheme.columns line)
@@ -652,7 +681,7 @@ let once :
     check
       top "asks a page once" "${asked top base 51}${asked top base 12}" "/ / /login ";
     check top "asks a young server without a page each time" (asked top base 50) (
-      text.repeat 11 "/ "
+      text.repeat (1 + number_of_terminals) "/ "
     )
   )
 
@@ -791,7 +820,7 @@ let has_port : u32 -> bool / diverge :=
 
 let one_port : ref string -> ref string -> u32 -> command / alloc, diverge, fail oom :=
   | top base number ->
-    portusage top base "${top}/home" "${no_terminal}"
+    portusage top base "${top}/home" ""
       |> with_argument (port_of base number)
       |> with_output_to "${top}/told/${number}"
 
@@ -846,11 +875,8 @@ let wrong_ports :
 let about :
   ref string -> ref string -> string ->
     string / alloc, async, diverge, fail oom, process :=
-  | top base word -> told (
-    portusage top base "${top}/home" "${no_terminal}"
-      |> with_argument word
-      |> with_error_taken
-  )
+  | top base word ->
+    told (alone (portusage top base "${top}/home" "" |> with_argument word))
 
 // Nothing that was printed or kept may have the secret of a command line, a path or a
 // character that a terminal obeys.
@@ -872,7 +898,7 @@ let everything :
   ref string -> u32 -> string -> string / alloc, diverge, fail oom, fs.read :=
   | _ 100 so_far -> so_far
   | top number so_far -> (
-    let seen := match number < 10 with
+    let seen := match number < number_of_terminals with
       | true  -> bare (string.view (shown top number))
       | false -> "";
     everything top (number + 1) "${so_far}${read_all "${top}/told/${number}"}${seen}"
@@ -1011,9 +1037,9 @@ let crowded :
     () / alloc, async, clock, diverge, fail oom, fs.read, fs.write, io, process :=
   | top base front -> (
     until_crowded top front 200;
-    let calls  := crowd_allowed front 200 "${no_terminal}";
+    let calls  := crowd_allowed front 200 "";
     let start  := now ();
-    let output := told (portusage top base "${top}/other home" calls);
+    let output := told (alone (portusage top base "${top}/other home" calls));
     let took   := now () - start;
     check
       top "shows 200 more ports" "${crowd_in front (string.view output) 200 0}" "200";
