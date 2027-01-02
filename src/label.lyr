@@ -147,7 +147,7 @@ let entity : str -> option (u32, str) / alloc, fail oom :=
 
 // 0 if the name is unknown. Then the text stays as it is.
 let named : str -> u32 / alloc, fail oom :=
-  | name -> match text.drop_start "#" name with
+  | name -> match octets.drop_start "#" name with
     | some digits -> numbered digits
     | none -> (
       let front := "\n${name} ";
@@ -187,9 +187,9 @@ let names : str := """
   """
 
 let numbered : str -> u32 :=
-  | digits -> match text.drop_start "x" digits with
+  | digits -> match octets.drop_start "x" digits with
     | some rest -> code_in (octets.hexadecimal_in rest)
-    | none -> match text.drop_start "X" digits with
+    | none -> match octets.drop_start "X" digits with
       | some other -> code_in (octets.hexadecimal_in other)
       | none       -> code_in (octets.number_in digits)
 

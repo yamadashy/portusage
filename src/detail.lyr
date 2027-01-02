@@ -176,9 +176,9 @@ let apart : bool -> style -> safe_str -> line -> line / alloc, fail oom :=
 
 // The branch, or "" if the project ends with its name, as shop/fix-cart does.
 let branch_of : safe_str -> safe_str -> safe_str :=
-  | project branch -> match text.drop_end (bare branch) (bare project) with
-    | some front when text.ends "/" front -> own ""
-    | _                                   -> branch
+  | project branch -> match octets.drop_end (bare branch) (bare project) with
+    | some front when octets.ends "/" front -> own ""
+    | _                                     -> branch
 
 let with_users : bool -> ref safe -> line -> line / alloc, fail oom :=
   | _ users so_far when ¬(has users) -> so_far

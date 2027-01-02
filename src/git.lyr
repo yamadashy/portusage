@@ -35,12 +35,13 @@ let above : u32 -> str -> (string, string) / alloc, fail oom, fs.read :=
 let elsewhere : str -> ref string -> (string, string) / alloc, fail oom, fs.read :=
   | folder file -> match fs.read_to_string file with
     | err _   -> ("${path.name folder}", "")
-    | ok said -> match text.drop_start "gitdir:" (string.view said) with
-      | none -> ("${path.name folder}", "")
-      | some target -> (
-        let home := path.join (text.trim target) folder;
-        (named folder (string.view home), branch home)
-      )
+    | ok said ->
+      match octets.drop_start "gitdir:" (text.trim_end (string.view said)) with
+        | none -> ("${path.name folder}", "")
+        | some target -> (
+          let home := octets.in_folder folder (text.trim_start target);
+          (named folder (string.view home), branch home)
+        )
 
 let named : str -> str -> string / alloc, fail oom :=
   | folder home -> match octets.cut_last "/worktrees/" home with
@@ -51,7 +52,7 @@ let named : str -> str -> string / alloc, fail oom :=
 let repository : str -> str :=
   | git -> match path.name git with
     | ".git" -> path.name (path.folder git)
-    | name   -> match text.drop_end ".git" name with
+    | name   -> match octets.drop_end ".git" name with
       | some short -> short
       | none       -> name
 
@@ -60,8 +61,8 @@ let branch : ref string -> string / alloc, fail oom, fs.read :=
   | home -> match fs.read_to_string "${home}/HEAD" with
     | err _   -> ""
     | ok said -> (
-      let head := text.trim (string.view said);
-      match text.drop_start "ref: refs/heads/" head with
+      let head := text.trim_end (string.view said);
+      match octets.drop_start "ref: refs/heads/" head with
         | some name -> "${name}"
         | none -> match str.slice 0 8 head with
           | ok short -> "no branch, at ${short}"

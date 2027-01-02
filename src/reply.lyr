@@ -50,7 +50,7 @@ let {pub} worth : bytes -> u32 :=
 // Whether these bytes, or as many as there are, start an answer of HTTP.
 let speaks_http : bytes -> bool :=
   | data -> match str.from_utf8 (part 0 (u32.least 5 (slice.len data)) data) with
-    | ok start -> text.starts start "HTTP/"
+    | ok start -> octets.starts start "HTTP/"
     | err _    -> false
 
 // The offset behind the empty line that ends the head.
@@ -69,7 +69,7 @@ let field : str -> u32 -> bytes -> str :=
       let from := at + str.len name;
       match find "\n" from data with
         | none      -> ""
-        | some stop -> text.trim (as_text (part from stop data))
+        | some stop -> text.trim_end (text.trim_start (as_text (part from stop data)))
     )
     | _                      -> ""
 
@@ -227,10 +227,10 @@ let without_mark : str -> str :=
 
 let within : u32 -> str -> str -> target / alloc, fail oom :=
   | port path place -> (
-    let rest := match text.drop_start "http:" place with
+    let rest := match octets.drop_start "http:" place with
       | some later -> later
       | none       -> place;
-    match text.drop_start "//" rest with
+    match octets.drop_start "//" rest with
       | some later -> behind_host port later
       | none       -> beside path rest
   )
@@ -260,10 +260,10 @@ let is_own : u32 -> str -> bool / alloc, fail oom :=
     )
 
 let beside : str -> str -> target / alloc, fail oom :=
-  | _ place when text.starts "/" place -> goes "${place}"
+  | _ place when octets.starts "/" place -> goes "${place}"
   | path place -> (
     let front := before_query path;
-    match (text.starts "?" place, octets.cut ":" (before_query place)) with
+    match (octets.starts "?" place, octets.cut ":" (before_query place)) with
       | (true, _)   -> goes "${front}${place}"
       | (_, some _) -> leaves
       | _ -> match octets.cut_last "/" front with

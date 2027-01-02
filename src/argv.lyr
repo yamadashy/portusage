@@ -62,7 +62,7 @@ let with_row :
           parent  := number parent,
           age     := seconds age,
           started := "${started}",
-          line    := line_of (text.trim words),
+          line    := line_of (text.trim_end (text.trim_start words)),
         );
         add found (ref new)
       )
@@ -105,7 +105,7 @@ let {pub} first_name : ref line -> string / alloc, fail oom :=
   | line -> (
     let (first, _) := word (string.view line.words);
     let name := text.trim_start (path.name first);
-    match text.drop_start "-" name with
+    match octets.drop_start "-" name with
       | some short -> "${short}"
       | none       -> "${name}"
   )
@@ -120,7 +120,7 @@ let {pub} app_of : str -> ref line -> string / alloc, fail oom, existing, state 
   | folder line -> app_in folder (string.view line.words)
 
 let app_in : str -> str -> string / alloc, fail oom, existing, state :=
-  | folder command when text.starts "/" command ∧ has ".app/" command -> (
+  | folder command when octets.starts "/" command ∧ has ".app/" command -> (
     let (program, _) := program_of folder command;
     match octets.cut ".app/" (string.view program) with
       | some (front, _) -> "${path.name front}"
@@ -218,8 +218,8 @@ let kind_of : str -> argument :=
   | "-m" -> module
   | word when among " " "-e --eval -p --print -c" word -> ends
   | word when among " " with_value word                -> pair
-  | word when text.starts "-" word -> flag
-  | _                              -> operand
+  | word when octets.starts "-" word -> flag
+  | _                                -> operand
 
 // The value of --name, up to the next blank, or "".
 let name_in : str -> str :=
@@ -263,10 +263,10 @@ let next_blank : u32 -> bytes -> u32 :=
   | at _ -> at
 
 let real : str -> str -> option string / alloc, existing, fail oom, state :=
-  | folder front -> match existing (path.join front folder) with
+  | folder front -> match existing (octets.in_folder folder front) with
     | some found -> some found
     | none -> match has "M-" front with
-      | true  -> existing (path.join (string.view (unspelled front)) folder)
+      | true  -> existing (octets.in_folder folder (string.view (unspelled front)))
       | false -> none
 
 // M-C is the byte of C with the highest bit, and M^X that of a control character.

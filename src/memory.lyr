@@ -43,8 +43,8 @@ let {pub} text_of : ref answers -> str :=
 
 // The folder of the file, or "" without a home. Then nothing is read or written.
 let {pub} folder_in : str -> string / alloc, fail oom :=
-  | home when text.starts "/" home -> "${home}/Library/Caches/portusage"
-  | _                              -> ""
+  | home when octets.starts "/" home -> "${home}/Library/Caches/portusage"
+  | _                                -> ""
 
 // The text of the file, or "" if there is none or it cannot be read.
 let {pub} text_in : str -> string / alloc, fail oom, fs.read :=
